@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: Greender
+## Notes: Escanea la subasta y registra tus sesiones de farmeo para el analizador Greender. Solo lee: nunca compra, puja ni publica.
+## Author: lexarad
+## Version: 0.2.0
+## SavedVariables: GreenderDB
+
+Core.lua
+Diag.lua
+Character.lua
+Watchlist.lua
+Scan.lua
+Session.lua
+Disenchant.lua
+UI.lua
