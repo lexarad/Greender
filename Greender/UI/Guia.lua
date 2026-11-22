@@ -159,7 +159,7 @@ local function autoOpen()
   local guide = UI.DB().guide
   local _, cur = UI.GuideProgress()
   if guide.dismissed or guide.done or not cur or cur > AUTO_OPEN_LAST_STEP then return end
-  if UI.IsOpen() then return end
+  if UI.IsOpen() or ns.NeedsRestart() then return end
   local key = ns.CharKey and ns.CharKey() or "?"
   local today = date("%Y-%m-%d")
   guide.opened = type(guide.opened) == "table" and guide.opened or {}

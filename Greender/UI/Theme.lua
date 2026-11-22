@@ -90,6 +90,29 @@ local T = {
     ["sin salida"] = { label = "Sin salida", color = "faint" },
   },
   reliability = { alta = 3, media = 2, baja = 1 },
+
+  -- Gráfica de precios: eje de precios a la izquierda, días abajo.
+  chart = {
+    axisW = 72, bottom = 18, top = 14, right = 12,
+    line = 2, dot = 7, dotNow = 11, median = 1, mark = 12,
+    line_c = { 0.31, 0.765, 0.435, 1 },
+    aux = { 0.58, 0.63, 0.60, 1 },
+    grid = { 1, 1, 1, 0.07 },
+    medianC = { 0.96, 0.72, 0.28, 0.55 },
+    hover = { 1, 1, 1, 0.18 },
+    today = { 0.31, 0.765, 0.435, 0.07 },
+  },
+  -- Se lee como vendedor: caro y subiendo es buena noticia; barato y bajando, mala.
+  trend = {
+    up = { label = "Subiendo", short = "sube", color = "accent" },
+    down = { label = "Bajando", short = "baja", color = "red" },
+    flat = { label = "Estable", short = "estable", color = "muted" },
+  },
+  level = {
+    cheap = { label = "Barato", short = "barato", color = "amber" },
+    normal = { label = "Normal", short = "normal", color = "muted" },
+    expensive = { label = "Caro", short = "caro", color = "accent" },
+  },
 }
 
 UI.T = T

@@ -116,10 +116,12 @@ function ns.RunDiag(silent)
   d.lootSource = prev.lootSource
   d.recipes = prev.recipes
   if ns.ahOpen then d.ahOpen = ns.DiagAuctionHouse() end
+  if ns.History then d.history = ns.Try("History.Stats", ns.History.Stats) end
   GreenderDB.diag = d
   ns.Log("diag missing=%d", missing)
   if not silent then
     ns.Print("diagnóstico guardado: %d funciones comprobadas, %d no existen en este cliente.", #FUNCTIONS, missing)
+    if d.history then ns.Print("%s", d.history.text) end
     if not ns.ahOpen then
       ns.Print("repite /gr diag con la subasta abierta para completar la parte de subasta.")
     end

@@ -4,7 +4,15 @@ local ADDON, ns = ...
 
 ns.DATA = {
   generated = "2026-11-22",
-  economy = { fee = 0.05, feeVerified = false, feeSource = "conquestcapped.com, wowfah.com", lot = 20, baitFactor = 0.6, baitUnitsMax = 3 },
+  economy = {
+    fee = 0.05,
+    feeVerified = false,
+    feeSource = "conquestcapped.com, wowfah.com",
+    lot = 20,
+    baitFactor = 0.6,
+    baitUnitsMax = 3,
+    trendThreshold = 0.1,
+  },
   prefs = {
     levelRange = { -4, 3 },
     contestedPenalty = 0.15,

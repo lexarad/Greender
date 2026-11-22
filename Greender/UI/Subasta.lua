@@ -6,7 +6,7 @@ local STATUS_H = 76
 local ACTION_H = 116
 local LIST_W = 330
 
-local state = { query = "", selected = nil, results = {}, searchToken = 0, tickToken = 0 }
+local state = { query = "", selected = nil, results = {}, searchToken = 0, tickToken = 0, detail = nil }
 local SEARCH_DELAY = 0.25
 
 local function modeText(mode)
@@ -66,6 +66,8 @@ local function setRow(c, i, key, value)
   end
 end
 
+local priceNotes
+
 local function showPrice(c, id, fallback)
   local price = id and UI.E("Price", id)
   c.itemID = id
@@ -99,7 +101,12 @@ local function showPrice(c, id, fallback)
   c.dots:SetTip("Fiabilidad", PRICE_RELIABILITY[price.reliability] or "Sin precio en la subasta.")
   c.dots:Show()
 
+  c.note:SetText(table.concat(priceNotes(price), "\n"))
+end
+
+priceNotes = function(price)
   local notes = {}
+  if not price then return notes end
   if price.change and price.change.factor and price.change.factor ~= 1 then
     local f = price.change.factor
     local word = f >= 1 and "subido" or "bajado"
@@ -113,7 +120,202 @@ local function showPrice(c, id, fallback)
   if eco and eco.fee and not eco.feeVerified then
     notes[#notes + 1] = UI.Paint("Comisión de la subasta " .. UI.Pct(eco.fee) .. " (sin verificar).", "faint")
   end
-  c.note:SetText(table.concat(notes, "\n"))
+  return notes
+end
+
+-- Ficha completa con la gráfica -------------------------------------------------------------------
+
+local DETAIL = { headY = -28, tilesY = -84, tileH = 60, chartY = -152, chartH = 196, infoY = -356 }
+
+local function buildTile(parent, w)
+  local t = UI.Card(parent)
+  t:SetSize(w, DETAIL.tileH)
+  t.icon = UI.TrendIcon(t, 16)
+  t.icon:SetPoint("TOPLEFT", T.pad, -14)
+  t.word = UI.Text(t, { size = T.size.h1, font = "title" })
+  t.word:SetPoint("TOPLEFT", T.pad, -12)
+  t.word:SetWidth(w - 2 * T.pad - 24)
+  t.sub = UI.Text(t, { size = T.size.body, color = "muted" })
+  t.sub:SetPoint("TOPLEFT", T.pad, -36)
+  t.sub:SetWidth(w - 2 * T.pad)
+  function t:Set(word, color, sub, trend)
+    self.icon:SetTrend(trend, color)
+    self.word:ClearAllPoints()
+    self.word:SetPoint("TOPLEFT", T.pad + ((trend and self.icon:IsShown()) and 24 or 0), -12)
+    self.word:SetText(word)
+    UI.SetTextColor(self.word, color)
+    self.sub:SetText(sub or "")
+  end
+  t:EnableMouse(true)
+  t:SetScript("OnEnter", function(self) if self.tip then UI.TextTooltip(self, self.tip[1], self.tip[2]) end end)
+  t:SetScript("OnLeave", UI.HideTooltip)
+  return t
+end
+
+local function infoRow(parent, x, y, w)
+  local k = UI.Text(parent, { size = T.size.body, color = "muted" })
+  k:SetPoint("TOPLEFT", x, y)
+  local v = UI.Text(parent, { size = T.size.num, font = "num", justify = "RIGHT" })
+  v:SetPoint("TOPRIGHT", parent, "TOPLEFT", x + w, y)
+  v:SetWidth(120)
+  return { k = k, v = v }
+end
+
+local function buildDetail(p)
+  local cw = UI.ContentWidth()
+  local d = CreateFrame("Frame", nil, p)
+  d:SetAllPoints(p)
+  d:Hide()
+
+  d.back = UI.Link(d, "‹ Volver al buscador", function()
+    state.detail = nil
+    UI.Refresh("subasta")
+  end)
+  d.back:SetPoint("TOPLEFT", 0, 0)
+
+  d.icon = d:CreateTexture(nil, "ARTWORK")
+  d.icon:SetSize(40, 40)
+  d.icon:SetPoint("TOPLEFT", 0, DETAIL.headY)
+  d.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  d.name = UI.Text(d, { size = T.size.h1, font = "title" })
+  d.name:SetPoint("TOPLEFT", 52, DETAIL.headY - 2)
+  d.name:SetWidth(cw - 52 - 230)
+  d.sub = UI.Text(d, { size = T.size.small, color = "muted" })
+  d.sub:SetPoint("TOPLEFT", 52, DETAIL.headY - 26)
+  d.sub:SetWidth(cw - 52 - 230)
+  d.nowLabel = UI.Text(d, { size = T.size.small, color = "muted", justify = "RIGHT", text = "Precio más bajo ahora" })
+  d.nowLabel:SetPoint("TOPRIGHT", 0, DETAIL.headY)
+  d.now = UI.Text(d, { size = T.size.h1 + 4, font = "num", justify = "RIGHT" })
+  d.now:SetPoint("TOPRIGHT", 0, DETAIL.headY - 16)
+  d.now:SetWidth(220)
+
+  local tileW = math.floor((cw - T.gap) / 2)
+  d.trendTile = buildTile(d, tileW)
+  d.trendTile:SetPoint("TOPLEFT", 0, DETAIL.tilesY)
+  d.levelTile = buildTile(d, cw - tileW - T.gap)
+  d.levelTile:SetPoint("TOPRIGHT", 0, DETAIL.tilesY)
+
+  local c = UI.Card(d)
+  c:SetPoint("TOPLEFT", 0, DETAIL.chartY)
+  c:SetPoint("TOPRIGHT", 0, DETAIL.chartY)
+  c:SetHeight(DETAIL.chartH)
+  c.title = UI.Text(c, { size = T.size.body, font = "title", text = "Precio más bajo de cada día" })
+  c.title:SetPoint("TOPLEFT", T.pad, -12)
+  c.source = UI.Text(c, { size = T.size.small, color = "faint", justify = "RIGHT", text = "Incluye precios de Auctionator" })
+  c.source:SetPoint("TOPRIGHT", -T.pad, -13)
+  c.chart = UI.Chart(c, cw - 2 * T.pad + 4, DETAIL.chartH - 40)
+  c.chart:SetPoint("TOPLEFT", T.pad - 4, -32)
+  d.chartCard = c
+
+  local info = UI.Card(d)
+  info:SetPoint("TOPLEFT", 0, DETAIL.infoY)
+  info:SetPoint("BOTTOMRIGHT")
+  local colW = math.floor((cw - 3 * T.pad) / 2)
+  info.rows = {}
+  for i = 1, 3 do
+    info.rows[i] = infoRow(info, T.pad, -12 - (i - 1) * 22, colW)
+    info.rows[i + 3] = infoRow(info, 2 * T.pad + colW, -12 - (i - 1) * 22, colW)
+  end
+  info.dots = UI.Dots(info)
+  info.dots:SetPoint("RIGHT", info.rows[5].v, "RIGHT", 0, 0)
+  info.note = UI.Text(info, { size = T.size.small, color = "muted", wrap = true, valign = "BOTTOM" })
+  info.note:SetPoint("BOTTOMLEFT", T.pad, 10)
+  info.note:SetPoint("BOTTOMRIGHT", -T.pad, 10)
+  d.info = info
+  return d
+end
+
+local function setInfo(info, i, key, value)
+  local r = info.rows[i]
+  r.k:SetText(key or "")
+  r.v:SetText(value or "")
+end
+
+local function missingDays(h)
+  local left = 3 - (h and tonumber(h.days) or 0)
+  return string.format("Faltan %d %s de precios para saberlo.", left, left == 1 and "día" or "días")
+end
+
+local function trendTile(tile, h)
+  tile.tip = nil
+  if not h or not h.enough then return tile:Set("¿Sube o baja?", "muted", missingDays(h)) end
+  local tr = h.trend and T.trend[h.trend]
+  if not tr then return tile:Set("¿Sube o baja?", "muted", "No hay precios de las dos últimas semanas.") end
+  local change = tonumber(h.change)
+  local today = UI.Today(h.currentDay) or h.currentDay or 0
+  local span = 0
+  for _, pt in ipairs(h.points or {}) do
+    if pt.day >= today - 13 then span = today - pt.day break end
+  end
+  local when = span >= 2 and string.format(" en %d días", span) or ""
+  local sub
+  if change and h.trend ~= "flat" then
+    sub = string.format("Ha %s un %s%s.", change > 0 and "subido" or "bajado", UI.Pct(math.abs(change)), when)
+  else
+    sub = "Apenas cambia" .. when .. "."
+  end
+  tile:Set(tr.label, tr.color, sub, h.trend)
+  tile.tip = { "¿Sube o baja?", { "Cómo se mueve el precio más bajo en las dos últimas semanas." } }
+end
+
+local function levelTile(tile, h, price)
+  tile.tip = nil
+  if not h or not h.enough then return tile:Set("¿Barato o caro?", "muted", missingDays(h)) end
+  local lv = h.level and T.level[h.level]
+  if not lv then return tile:Set("¿Barato o caro?", "muted", "Faltan precios de los últimos 14 días.") end
+  tile:Set(lv.label, lv.color, UI.Capitalize(UI.LevelPhrase(h.level, h.levelPct) or "") .. ".")
+  local lines = { "«Lo normal» es el precio del medio de los 14 días anteriores: " .. UI.Money(h.median) .. "." }
+  local _, _, advice = UI.SellAdvice(h, price and price.channel)
+  if advice then lines[#lines + 1] = advice end
+  tile.tip = { "¿Barato o caro?", lines }
+end
+
+local function showDetail(p, id, fallback)
+  local d = p.detail
+  local price = UI.E("Price", id)
+  local h = UI.E("History", id)
+  if type(price) ~= "table" then price = nil end
+  if type(h) ~= "table" then h = nil end
+  d:Show()
+  d.icon:SetTexture(UI.ItemIcon(id))
+  d.name:SetText(UI.ItemName(id, (price and price.name) or (fallback and fallback.name)))
+  d.name:SetTextColor(UI.QualityColor((price and price.quality) or (fallback and fallback.quality)))
+  local days = h and tonumber(h.days) or 0
+  if days > 0 then
+    local first = h.points and h.points[1]
+    local today = UI.Today(h.currentDay) or h.currentDay
+    local since = (first and today) and (today - first.day) or 0
+    d.sub:SetText(string.format("%d %s con precio%s", days, days == 1 and "día" or "días",
+      since >= 1 and (", desde " .. UI.DaysAgo(since)) or ""))
+  else
+    d.sub:SetText("Sin precios de otros días")
+  end
+  UI.SetMoney(d.now, (price and price.min) or (h and h.current), 0)
+
+  trendTile(d.trendTile, h)
+  levelTile(d.levelTile, h, price)
+  d.chartCard.chart:SetHistory(h)
+  d.chartCard.source:SetShown((h and h.enough and (h.source == "auctionator" or h.source == "mixed")) and true or false)
+
+  local info = d.info
+  local dash = UI.Paint("—", "faint")
+  if price then
+    local ch = T.channel[price.channel] or T.channel["sin salida"]
+    setInfo(info, 1, "Precio fiable sin comisión", price.auction and UI.Money(price.auction) or dash)
+    setInfo(info, 2, "A la venta", UI.Int(price.listed or 0) .. (price.auctions and (" en " .. UI.Int(price.auctions)) or ""))
+    setInfo(info, 3, "Al mercader", price.vendor and UI.Money(price.vendor) or UI.Paint("no lo compra", "faint"))
+    setInfo(info, 4, "Mejor salida", UI.Paint(ch.label, ch.color) .. "  " .. (price.net and UI.Money(price.net) or ""))
+    setInfo(info, 5, "Fiabilidad", "")
+    info.dots:SetLevel(price.reliability)
+    info.dots:SetTip("Fiabilidad", PRICE_RELIABILITY[price.reliability] or "Sin precio en la subasta.")
+    info.dots:Show()
+  else
+    setInfo(info, 1, "Precio de hoy", UI.Paint("no está en el último escaneo", "faint"))
+    for i = 2, 5 do setInfo(info, i) end
+    info.dots:Hide()
+  end
+  setInfo(info, 6, "Lo normal", (h and h.median) and UI.Money(h.median) or dash)
+  info.note:SetText(table.concat(priceNotes(price), "\n"))
 end
 
 -- Sección -----------------------------------------------------------------------------------
@@ -135,10 +337,31 @@ local function runSearch(p, text)
   end
 end
 
+-- Resumen junto al título del buscador: «barato (-22 %) · bajando» y el enlace a la gráfica.
+local function paintSummary(p, id)
+  local price = id and UI.E("Price", id)
+  if type(price) ~= "table" then
+    p.summary:Hide(); p.open:Hide()
+    return
+  end
+  p.summary:SetText(UI.TrendSummary(UI.E("Trend", id)) or "")
+  p.summary:Show(); p.open:Show()
+end
+
 local function select(p, r)
   state.selected = r and r.id or nil
+  state.selectedRow = r
   p.results:Render()
   showPrice(p.price, state.selected, r)
+  paintSummary(p, state.selected)
+end
+
+local function openDetail(p, r)
+  if not r or not r.id then return end
+  state.selected = r.id
+  state.selectedRow = r
+  state.detail = r.id
+  UI.Refresh("subasta")
 end
 
 local function build(p)
@@ -204,7 +427,9 @@ local function build(p)
     end)
   end, function(text)
     if text ~= state.query then searchNow(text) end
-    if state.results[1] then select(p, state.results[1]) end
+    local chosen
+    for _, r in ipairs(state.results) do if r.id == state.selected then chosen = r end end
+    openDetail(p, chosen or state.results[1])
   end)
   p.edit:SetPoint("TOPLEFT", 0, y - 26)
 
@@ -212,12 +437,24 @@ local function build(p)
     rowH = T.row.h,
     noHeader = true,
     columns = {
-      { title = "Objeto", width = 218, kind = "item", get = function(r) return r.id, r.name, r.quality end },
+      { title = "Objeto", width = 196, kind = "item", get = function(r) return r.id, r.name, r.quality end },
       { title = "Mínimo", width = 80, align = "RIGHT", kind = "money", get = function(r) return r.min end },
+      { title = "", width = T.chart.mark, kind = "trend", get = function(r)
+        local t = UI.RowTrend(r)
+        local tr = t and t.trend ~= "flat" and t.trend or nil
+        return nil, tr and T.trend[tr].color, tr
+      end },
     },
     isSelected = function(r) return r.id == state.selected end,
-    onClick = function(r) select(p, r) end,
-    onEnter = function(row, r) UI.ItemTooltip(row, r.id) end,
+    onClick = function(r) openDetail(p, r) end,
+    onEnter = function(row, r)
+      UI.ItemTooltip(row, r.id)
+      if GameTooltip then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Clic: ver la gráfica de precios", 0.31, 0.765, 0.435)
+        GameTooltip:Show()
+      end
+    end,
   })
   p.results:SetPoint("TOPLEFT", 0, y - 26 - 32 - T.gap)
   p.results:SetPoint("BOTTOMLEFT", 0, 0)
@@ -229,6 +466,20 @@ local function build(p)
   p.price = buildPriceCard(p)
   p.price:SetPoint("TOPLEFT", LIST_W + T.pad, y - 26)
   p.price:SetPoint("BOTTOMRIGHT")
+  p.price:SetScript("OnMouseUp", function()
+    if state.selected then openDetail(p, state.selectedRow or { id = state.selected }) end
+  end)
+
+  p.open = UI.Link(p, "Ver gráfica ›", function()
+    if state.selected then openDetail(p, state.selectedRow or { id = state.selected }) end
+  end)
+  p.open:SetPoint("BOTTOMRIGHT", p.price, "TOPRIGHT", 0, 4)
+  p.summary = UI.Text(p, { size = T.size.small, justify = "RIGHT" })
+  p.summary:SetPoint("RIGHT", p.open, "LEFT", -10, 0)
+  p.summary:SetWidth(UI.ContentWidth() - LIST_W - T.pad - 110)
+  p.summary:Hide(); p.open:Hide()
+
+  p.detail = buildDetail(p)
 
   p.empty = UI.Empty(p)
   p.empty:SetPoint("TOPLEFT", 0, y - 20)
@@ -237,7 +488,12 @@ end
 
 local function setSearchVisible(p, on)
   p.searchTitle:SetShown(on); p.edit:SetShown(on); p.results:SetShown(on); p.price:SetShown(on)
-  if not on then p.noResults:Hide() end
+  if not on then p.noResults:Hide(); p.summary:Hide(); p.open:Hide() end
+end
+
+local function setMainVisible(p, on)
+  p.status:SetShown(on); p.action:SetShown(on)
+  if not on then setSearchVisible(p, false); p.empty:Hide() end
 end
 
 -- El progreso va en la línea de debajo de los botones, a todo el ancho de la tarjeta.
@@ -347,6 +603,25 @@ local function refresh(p, arg)
   local open = st.ahOpen
 
   -- Buscador
+  if type(arg) == "table" and arg.search then
+    state.selected = nil
+    state.searchToken = state.searchToken + 1
+    p.edit:SetText(arg.search)
+    runSearch(p, arg.search)
+    state.detail = state.results[1] and state.results[1].id or nil
+    state.selectedRow = state.results[1]
+    state.selected = state.detail
+  elseif type(arg) == "table" and arg.item then
+    state.detail = tonumber(arg.item)
+  end
+  if state.detail then
+    setMainVisible(p, false)
+    showDetail(p, state.detail, state.selectedRow)
+    return
+  end
+  p.detail:Hide()
+  setMainVisible(p, true)
+
   if not st.hasScan then
     setSearchVisible(p, false)
     p.empty:Set({ icon = T.icon.subasta, title = "El buscador se enciende tras el primer escaneo",
@@ -357,16 +632,14 @@ local function refresh(p, arg)
   p.empty:Hide()
   setSearchVisible(p, true)
   if type(arg) == "table" and arg.search then
-    state.selected = nil
-    state.searchToken = state.searchToken + 1
-    p.edit:SetText(arg.search)
-    runSearch(p, arg.search)
+    -- Sin resultados: se queda en el buscador con el aviso «No está en el último escaneo».
     select(p, state.results[1])
   else
     runSearch(p, p.edit:GetText() or state.query)
     local found
     for _, r in ipairs(state.results) do if r.id == state.selected then found = r end end
     showPrice(p.price, state.selected, found)
+    paintSummary(p, state.selected)
   end
 end
 
@@ -374,6 +647,10 @@ UI.Register("subasta", {
   title = "Subasta", icon = T.icon.subasta, order = 3,
   Build = build,
   Refresh = refresh,
+  -- Entrar en Subasta abre el buscador; solo un objeto pedido (bolsas, /gr precio) abre su ficha.
+  OnShow = function(p, arg)
+    if not (type(arg) == "table" and (arg.item or arg.search)) then state.detail = nil end
+  end,
   OnProgress = function(p, text, fraction)
     if p.action.closed:IsShown() or fraction == 1 or not (ns.IsBusy and ns.IsBusy()) then
       return UI.Refresh("subasta")

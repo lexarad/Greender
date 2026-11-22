@@ -1,8 +1,8 @@
 local ADDON, ns = ...
 
 -- Motor de cálculo dentro del juego: el mismo modelo que el analizador de Python (greender/pricing.py,
--- valuation.py, spots.py, transforms.py) sobre GreenderDB y ns.DATA. Sin histórico de varios días:
--- la tendencia se sustituye por el cambio contra el escaneo anterior y el aviso de precio frágil.
+-- valuation.py, spots.py, transforms.py) sobre GreenderDB y ns.DATA. El valor de un objeto no usa el histórico
+-- (lo mismo que el analizador sin tendencias); el histórico de varios días (History.lua) solo da E.History y E.Trend.
 local E = {}
 ns.Engine = E
 
@@ -159,6 +159,7 @@ local function economy()
   cache.eco = {
     fee = num(e.fee) or 0.05, lot = toint(e.lot) or 20,
     baitFactor = num(e.baitFactor) or 0.6, baitUnitsMax = num(e.baitUnitsMax) or 3,
+    trend = num(e.trendThreshold) or 0.10,
   }
   return cache.eco
 end
@@ -774,6 +775,154 @@ local function change(st, id)
   return { factor = floor(current / before * 100 + 0.5) / 100, days = floor(days * 10 + 0.5) / 10 }
 end
 
+-- Mínimo de mercado de una entrada de escaneo (sin cebos si hay escalera): lo que guarda el histórico.
+function E.MarketMin(entry)
+  if type(entry) ~= "table" then return nil end
+  return marketMin(entry.ladder, entry.min, economy())
+end
+
+-- Clave que cotiza cada objeto en un escaneo (la misma que usa el motor): el histórico guarda un punto por id.
+function E.QuoteKeys(scan)
+  local out = {}
+  for id, q in pairs(quotesOf(scan)) do out[id] = q.key end
+  return out
+end
+
+-- Histórico de precios ------------------------------------------------------------------------------------
+
+-- Misma ventana que el analizador para la tendencia (valuation.HISTORY_DAYS).
+local TREND_DAYS = 14
+-- Regla de presentación propia, no dato del juego (pricing.LEVEL_*): barato o caro si el precio de hoy se aparta
+-- más de un 15 % de la mediana de los 14 días anteriores, con al menos 3 días en esa ventana.
+local LEVEL_BAND = 0.15
+local LEVEL_DAYS = 14
+local MIN_DAYS = 3
+local MAX_POINTS = 60
+
+-- pricing.relative_change: pendiente por mínimos cuadrados × duración / media. `points` ascendentes.
+local function relativeChange(points)
+  local n = #points
+  if n < 3 then return nil end
+  local sx, sy = 0, 0
+  for _, p in ipairs(points) do sx, sy = sx + p.day, sy + p.min end
+  local mx, my = sx / n, sy / n
+  local span = points[n].day - points[1].day
+  if my <= 0 or span <= 0 then return nil end
+  local sxx, sxy = 0, 0
+  for _, p in ipairs(points) do
+    sxx = sxx + (p.day - mx) ^ 2
+    sxy = sxy + (p.day - mx) * (p.min - my)
+  end
+  local slope = sxx == 0 and 0 or sxy / sxx
+  return slope * span / my
+end
+
+local function playerFaction()
+  if type(UnitFactionGroup) ~= "function" then return nil end
+  local ok, faction = pcall(UnitFactionGroup, "player")
+  if ok and type(faction) == "string" then return faction end
+  return nil
+end
+
+-- Reino-facción del escaneo que se enseña; sin escaneo, el del personaje. Auctionator solo guarda el del personaje.
+local function historyScope()
+  local H = ns.History
+  local realm, faction = playerRealm(), playerFaction()
+  local scan = E.Scan()
+  if scan then
+    local mine = (realm == nil or scan.realm == realm) and (faction == nil or scan.faction == faction)
+    return H.SetKey(scan.realm, scan.faction), mine
+  end
+  return H.SetKey(realm, faction), true
+end
+
+local function buildHistory(id)
+  local H = ns.History
+  if not H or not H.Points then return nil end
+  local key, mine = historyScope()
+  local byDay, list = {}, {}
+  for _, p in ipairs(H.Points(key, id) or {}) do
+    local point = { day = p.day, time = H.Noon(p.day), min = p.min, units = p.units, own = true }
+    byDay[p.day] = point
+    list[#list + 1] = point
+  end
+  local nOwn, nAux = #list, 0
+  if mine then
+    for _, p in ipairs(H.AuctionatorPoints(id) or {}) do
+      if not byDay[p.day] then
+        local point = { day = p.day, time = H.Noon(p.day), min = p.min, units = p.units, own = false }
+        byDay[p.day] = point
+        list[#list + 1] = point
+        nAux = nAux + 1
+      end
+    end
+  end
+  local today = H.Today() or 0
+  local from = today - H.RETENTION_DAYS + 1
+  sort(list, function(a, b) return a.day < b.day end)
+  local points = {}
+  for i = max(1, #list - MAX_POINTS + 1), #list do
+    if list[i].day >= from then points[#points + 1] = list[i] end
+  end
+  local n = #points
+  if n == 0 then return nil end
+  local own, aux = 0, 0
+  local low, high = points[1].min, points[1].min
+  for _, p in ipairs(points) do
+    if p.own then own = own + 1 else aux = aux + 1 end
+    if p.min < low then low = p.min end
+    if p.min > high then high = p.min end
+  end
+  local last = points[n]
+  local r = { id = id, points = points, days = n, spanDays = last.day - points[1].day, current = last.min,
+              currentDay = last.day, low = low, high = high, enough = n >= MIN_DAYS,
+              source = aux == 0 and "greender" or (own == 0 and "auctionator" or "mixed") }
+  if not r.enough then return r end
+  local window, before = {}, {}
+  for _, p in ipairs(points) do
+    if p.day >= today - TREND_DAYS + 1 then window[#window + 1] = p end
+    if p.day >= last.day - LEVEL_DAYS and p.day < last.day then before[#before + 1] = p.min end
+  end
+  r.change = relativeChange(window)
+  if r.change then
+    local t = economy().trend
+    r.trend = r.change > t and "up" or (r.change < -t and "down" or "flat")
+  end
+  if #before >= MIN_DAYS then
+    r.median = median(before)
+    r.levelPct = last.min / r.median - 1
+    r.level = r.levelPct > LEVEL_BAND and "expensive" or (r.levelPct < -LEVEL_BAND and "cheap" or "normal")
+  end
+  return r
+end
+
+-- nil si el objeto no tiene ningún punto. Puntos ascendentes, como mucho 60.
+function E.History(itemID)
+  local id = toint(itemID)
+  if not id then return nil end
+  cache.history = cache.history or {}
+  local hit = cache.history[id]
+  if hit == nil then
+    hit = buildHistory(id) or false
+    cache.history[id] = hit
+  end
+  return hit or nil
+end
+
+-- Lo justo para una fila de lista: { trend, level, levelPct, days } o nil.
+function E.Trend(itemID)
+  local id = toint(itemID)
+  if not id then return nil end
+  cache.trend = cache.trend or {}
+  local hit = cache.trend[id]
+  if hit == nil then
+    local h = (cache.history and cache.history[id]) or buildHistory(id)
+    hit = h and { trend = h.trend, level = h.level, levelPct = h.levelPct, days = h.days } or false
+    cache.trend[id] = hit
+  end
+  return hit or nil
+end
+
 -- Precio de un objeto --------------------------------------------------------------------------------
 
 function E.Price(itemID, units)
@@ -1082,7 +1231,7 @@ local function evaluate(st, spot, level, sessions)
       local v = value(st, id)
       drops[#drops + 1] = { id = id, name = v.name, quality = v.quality, chance = chance, prior = prior[id] or 0,
                             unit = v.value, contribution = chance * v.value, channel = v.channel,
-                            reliability = v.reliability, provenance = v.provenance }
+                            reliability = v.reliability, provenance = v.provenance, trend = E.Trend(id) }
     end
   end
   for _, gear in ipairs({ { 2, spot.greens }, { 3, spot.blues } }) do
@@ -1280,7 +1429,8 @@ function E.Bags(charKey)
     local v = value(st, g.id, g.bound, g.info)
     local row = { id = g.id, name = v.name, quality = v.quality, count = g.count, channel = v.channel, unit = v.value,
                   total = v.value * g.count, where = g.place, bound = g.bound, reliability = v.reliability,
-                  provenance = v.provenance, note = #(v.notes or {}) > 0 and concat(v.notes, "; ") or nil }
+                  provenance = v.provenance, note = #(v.notes or {}) > 0 and concat(v.notes, "; ") or nil,
+                  trend = E.Trend(g.id) }
     result.rows[#result.rows + 1] = row
     result.total = result.total + row.total
   end

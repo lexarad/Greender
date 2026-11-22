@@ -1,6 +1,6 @@
 local ADDON, ns = ...
 
-ns.VERSION = "0.3.0"
+ns.VERSION = "0.4.0"
 ns.DB_VERSION = 1
 ns.MAX_ERRORS = 50
 ns.MAX_LOG = 200
@@ -218,9 +218,54 @@ local function initDB()
   db.diag = db.diag or {}
 end
 
+-- Actualizar con el juego abierto y hacer /reload recarga los archivos que el cliente ya conocía,
+-- con el código nuevo, pero no lee el .toc nuevo: los archivos añadidos no cargan. Cada versión
+-- apunta aquí lo que trae en archivos nuevos (ruta dentro de ns).
+ns.REQUIRED_MODULES = { "History", "UI.Chart", "UI.TooltipLine" }
+
+local function resolve(path)
+  local node = ns
+  for part in path:gmatch("[^%.]+") do
+    if type(node) ~= "table" then return nil end
+    node = node[part]
+  end
+  return node
+end
+
+local function tocVersion()
+  local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+  if type(get) ~= "function" then return nil end
+  local ok, v = pcall(get, ADDON, "Version")
+  if ok and type(v) == "string" and v ~= "" then return v end
+  return nil
+end
+
+-- nil hasta ADDON_LOADED, que llega cuando ya han cargado todos los archivos del addon.
+local restart
+
+function ns.CheckRestart()
+  local missing = {}
+  for _, path in ipairs(ns.REQUIRED_MODULES) do
+    if resolve(path) == nil then missing[#missing + 1] = path end
+  end
+  local loaded = tocVersion()
+  restart = { missing = missing, toc = loaded,
+              needed = #missing > 0 or (loaded ~= nil and loaded ~= ns.VERSION) }
+  return restart
+end
+
+function ns.NeedsRestart()
+  return restart ~= nil and restart.needed or false
+end
+
+function ns.RestartInfo()
+  return restart
+end
+
 ns.On("ADDON_LOADED", "core", function(name)
   if name ~= ADDON then return end
   initDB()
+  ns.Try("restart-check", ns.CheckRestart)
   ns.Off("ADDON_LOADED", "core")
   if ns.OnDBReady then ns.OnDBReady() end
   ns.Notify("db-ready")
@@ -233,7 +278,12 @@ ns.On("PLAYER_LOGIN", "core", function()
   ns.Log("login n=%d", meta.loginCount)
 end)
 
+local restartWarned = false
 ns.On("PLAYER_ENTERING_WORLD", "core", function(isInitialLogin, isReloadingUi)
+  if not restartWarned and ns.NeedsRestart() then
+    restartWarned = true
+    ns.Print("se ha actualizado a la %s. Cierra el juego del todo y vuelve a abrirlo para terminar. Con /reload no basta.", ns.VERSION)
+  end
   if isReloadingUi then
     GreenderDB.meta.reloadCount = GreenderDB.meta.reloadCount + 1
     GreenderDB.meta.lastReload = time()

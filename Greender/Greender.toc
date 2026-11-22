@@ -2,7 +2,7 @@
 ## Title: Greender
 ## Notes: Te dice qué farmear, qué vender y dónde. Solo lee la subasta: nunca compra, puja ni publica.
 ## Author: lexarad
-## Version: 0.3.0
+## Version: 0.4.0
 ## X-Curse-Project-ID: 1823644
 ## IconTexture: Interface\AddOns\Greender\Media\logo
 ## AddonCompartmentFunc: Greender_OnAddonCompartmentClick
@@ -16,11 +16,13 @@ Character.lua
 Watchlist.lua
 Data.lua
 Scan.lua
+History.lua
 Session.lua
 Disenchant.lua
 Engine.lua
 UI\Theme.lua
 UI\Widgets.lua
+UI\Grafica.lua
 UI\Window.lua
 UI\Hoy.lua
 UI\Bolsas.lua
@@ -29,5 +31,6 @@ UI\Sesion.lua
 UI\Guia.lua
 UI\Ajustes.lua
 UI\Minimap.lua
+UI\Tooltip.lua
 UI.lua
 UI\Commands.lua

@@ -40,6 +40,10 @@ local function runChecks()
   add(events.UNIT_DIED or events.CHAT_MSG_COMBAT_XP_GAIN,
     "Greender puede contar los bichos que matas.",
     "Este cliente no avisa de las muertes: se contarán solo los cadáveres que saquees.")
+  local hist = d.history or (GreenderDB and GreenderDB.diag and GreenderDB.diag.history)
+  if type(hist) == "table" and type(hist.text) == "string" and hist.text ~= "" then
+    add(true, hist.text)
+  end
   local errors = GreenderDB and #GreenderDB.errors or 0
   add(errors == 0, "No ha habido errores.",
     errors == 1 and "Greender ha tenido 1 error. Los detalles están abajo." or
@@ -147,6 +151,14 @@ local function build(p)
   p.minimap = r
   y = y - ROW_H
 
+  r = settingRow(left, y, w, "Precio de Greender en los tooltips", "Al pasar el ratón por cualquier objeto.")
+  r.switch = UI.Switch(r, function(on)
+    if UI.SetTooltipEnabled then UI.SetTooltipEnabled(on) else UI.DB().tooltipOff = (not on) or nil end
+  end)
+  r.switch:SetPoint("RIGHT", 0, 0)
+  p.tooltip = r
+  y = y - ROW_H
+
   r = settingRow(left, y, w, "Tamaño de la ventana", "")
   r.plus = UI.Button(r, "+", "secondary", 28, 26, function() setScale(T.scale.step) end)
   r.plus:SetPoint("RIGHT", 0, 0)
@@ -199,7 +211,7 @@ local function build(p)
   right.when:SetPoint("TOPLEFT", right.result, "BOTTOMLEFT", 0, -4)
 
   right.lines = {}
-  for i = 1, 6 do
+  for i = 1, 7 do
     local mark = right:CreateTexture(nil, "ARTWORK")
     mark:SetSize(8, 8)
     local text = UI.Text(right, { size = T.size.body, wrap = true, valign = "TOP" })
@@ -236,6 +248,7 @@ local function refresh(p, arg)
   p.main.drop:SetValue(main and main.key)
   p.auto.switch:SetOn(ns.AutoSessionEnabled and ns.AutoSessionEnabled() or false)
   p.minimap.switch:SetOn(not UI.DB().minimap.hide)
+  p.tooltip.switch:SetOn(not UI.DB().tooltipOff)
   local scale = tonumber(UI.DB().scale) or 1
   p.scale.value:SetText(math.floor(scale * 100 + 0.5) .. " %")
   p.scale.minus:SetActive(scale > T.scale.min + 0.001)

@@ -30,12 +30,24 @@ Los precios valen para todos los personajes de la cuenta: puedes escanear con el
 |---|---|
 | **Hoy** | Las mejores zonas para tu nivel, con el oro por hora, el botín de cada bicho y un botón para marcarla en el mapa |
 | **Bolsas** | Cada objeto que llevas (y lo del banco), cuánto vale y si conviene subastarlo, venderlo al mercader o desencantarlo |
-| **Subasta** | El último escaneo y un buscador de precios |
+| **Subasta** | El último escaneo, un buscador de precios y la gráfica de cada objeto: si sube o baja y si está barato o caro |
 | **Sesión** | Lo que llevas ganado farmeando, a cuánto te sale la hora y el historial de sesiones |
-| **Ajustes** | Personaje principal, tamaño de la ventana y una comprobación de que todo funciona |
+| **Ajustes** | Personaje principal, tamaño de la ventana, el precio en los tooltips y una comprobación de que todo funciona |
 | **Primeros pasos** | La guía |
 
 La sesión de farmeo empieza sola al saquear el primer bicho y se cierra tras 10 minutos sin saquear. Las tandas de menos de 5 bichos no se guardan.
+
+## Histórico de precios
+
+Cada vez que escaneas, Greender apunta el precio más bajo de cada objeto ese día. Guarda 60 días.
+
+- **Gráfica**: en Subasta, busca un objeto y pulsa «Ver gráfica». También vale `/gr precio paño`.
+- **¿Sube o baja?**: «Subiendo», «Bajando» o «Estable».
+- **¿Barato o caro?**: compara el precio de hoy con lo normal de las dos últimas semanas.
+- **En Bolsas**: «Vende» si lo que llevas está caro, «Espera» si está barato.
+- **En los tooltips**: al pasar el ratón por cualquier objeto sale su precio y si está barato o caro. Se apaga en Ajustes.
+
+Con menos de 3 días de precios, Greender no opina: te dice cuántos días faltan. Si tienes Auctionator, Greender lee también los precios que él ya tenía guardados, así ves gráficas desde el primer día.
 
 ## Comandos
 
@@ -56,6 +68,7 @@ Todo se puede hacer con el ratón. Si prefieres escribir:
 ## De dónde salen los números
 
 - **Precios**: de tu propio escaneo de la subasta. Se descuenta la comisión (5 %, sin verificar en Forever) y se ignoran los precios cebo.
+- **Tendencia y «barato / caro»**: de tu histórico (y del de Auctionator, si lo tienes). «Barato» o «caro» es un 15 % por debajo o por encima de lo normal; «subiendo» o «bajando», un cambio de más del 10 %. Son reglas de Greender, no datos del juego.
 - **Botín y probabilidades**: de Wowhead y de guías de farmeo, con su fuente y fecha a la vista en cada zona. Wowhead no cuenta los cadáveres vacíos, así que en los bichos que no sueltan monedas Greender rebaja esas probabilidades. Cuando farmeas, las va sustituyendo por lo que tú sacas de verdad: con 30 muertes tuyas ya pesan lo mismo que las de fuera.
 - **Muertes por hora**: una tabla por diferencia de nivel, con menos ritmo si hay pocos bichos en la zona (según Questie, si lo tienes instalado) o si son inmunes a algo que usa tu clase. Tras media hora farmeando en una zona, solo cuenta tu ritmo real.
 

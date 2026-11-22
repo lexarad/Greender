@@ -756,7 +756,7 @@ end
 -- cfg.columns = { { title, width, align = "LEFT"|"RIGHT"|"CENTER", kind, get = function(row) } }
 -- kinds: text (get -> texto, color), two (get -> principal, secundario), item (get -> id, nombre,
 -- calidad, cantidad), money (get -> cobre), dots (get -> nivel), bar (get -> 0..1, cobre),
--- badge (get -> salida).
+-- badge (get -> salida), trend (get -> texto, color, tendencia: flecha y texto corto; nada si no hay).
 
 local function makeCell(row, col, x, h)
   local cell = { kind = col.kind or "text" }
@@ -797,6 +797,17 @@ local function makeCell(row, col, x, h)
     cell.text = UI.Text(row, { size = T.size.small, font = "title" })
     cell.text:SetPoint("LEFT", x, 0)
     cell.text:SetWidth(w)
+    -- Marca opcional tras la salida: consejo («Vende», «Espera») o flecha de tendencia.
+    cell.icon = UI.TrendIcon(row, T.chart.mark)
+    cell.mark = UI.Text(row, { size = T.size.small, font = "title" })
+    cell.x, cell.w = x, w
+  elseif cell.kind == "trend" then
+    cell.icon = UI.TrendIcon(row, T.chart.mark)
+    cell.icon:SetPoint("LEFT", x, 0)
+    cell.text = UI.Text(row, { size = T.size.small, font = "title" })
+    cell.text:SetPoint("LEFT", x + T.chart.mark + 4, 0)
+    cell.text:SetWidth(math.max(1, w - T.chart.mark - 4))
+    cell.x, cell.w = x, w
   else
     local numeric = cell.kind == "money" or cell.kind == "num"
     cell.text = UI.Text(row, { justify = align, font = numeric and "num" or "body", size = numeric and T.size.num or T.size.body })
@@ -842,6 +853,23 @@ local function fillCell(cell, col, data)
     local ch = T.channel[a] or T.channel["sin salida"]
     cell.text:SetText(a and ch.label or "")
     UI.SetTextColor(cell.text, ch.color)
+    local word, color, trend = b, c, d
+    local used = math.ceil(a and (cell.text:GetStringWidth() or 0) or 0)
+    cell.text:SetWidth(math.max(1, (word or trend) and math.min(cell.w, used + 2) or cell.w))
+    cell.icon:ClearAllPoints()
+    cell.icon:SetPoint("LEFT", cell.x + used + 6, 0)
+    cell.icon:SetTrend(not word and trend or nil)
+    cell.mark:ClearAllPoints()
+    cell.mark:SetPoint("LEFT", cell.x + used + 6, 0)
+    cell.mark:SetWidth(math.max(1, cell.w - used - 6))
+    cell.mark:SetText(word or "")
+    UI.SetTextColor(cell.mark, color or "muted")
+  elseif kind == "trend" then
+    cell.icon:SetTrend(c)
+    cell.text:ClearAllPoints()
+    cell.text:SetPoint("LEFT", cell.x + (c and (T.chart.mark + 4) or 0), 0)
+    cell.text:SetText(a or "")
+    UI.SetTextColor(cell.text, b or "muted")
   else
     cell.text:SetText(a == nil and "" or tostring(a))
     UI.SetTextColor(cell.text, b or col.color or "text")

@@ -240,7 +240,14 @@ local function buildDetail(p)
       { title = "Botín", width = 250, kind = "item", get = function(r) return r.id, dropName(r), r.quality end },
       { title = "Prob.", width = 48, align = "RIGHT", kind = "num", get = function(r) return UI.Pct(r.chance) end },
       { title = "Valor", width = 100, align = "RIGHT", kind = "money", get = function(r) return r.unit end },
-      { title = "Aporta por muerte", width = 130, kind = "bar", get = function(r) return r.share, r.contribution end },
+      -- Solo la flecha si el precio sube o baja; el valor sigue siendo el del motor.
+      { title = "", width = T.chart.mark, kind = "trend", get = function(r)
+        if r.channel ~= "subasta" then return nil end
+        local t = UI.RowTrend(r)
+        local tr = t and (t.trend == "up" or t.trend == "down") and t.trend or nil
+        return nil, nil, tr
+      end },
+      { title = "Aporta por muerte", width = 110, kind = "bar", get = function(r) return r.share, r.contribution end },
       { title = "Salida", width = 72, kind = "badge", get = function(r) return r.channel end },
     },
     onEnter = function(row, r)

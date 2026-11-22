@@ -157,6 +157,7 @@ local function finishScan(s, extra)
     ns.Log("scan done mode=%s total=%d items=%d incomplete=%d", s.mode, s.total, s.itemCount, s.incomplete)
     ns.SnapshotCharacter("scan")
     status(string.format("Hecho: %s objetos.", int(s.itemCount)), 1)
+    if ns.History then ns.Try("History.Record", ns.History.Record, s) end
     ns.Notify("scan-done", s)
     if extra then
       extra(s)
@@ -461,6 +462,7 @@ function ns.StartDeep(scan)
   current = { kind = "deep" }
   local op = current
   local index, got = 0, 0
+  local priced = {}
 
   local function finish()
     ns.Off("COMMODITY_SEARCH_RESULTS_UPDATED", "deep")
@@ -469,6 +471,8 @@ function ns.StartDeep(scan)
     ns.Log("deep done %d/%d", got, #list)
     status(string.format("Hecho: precios exactos de %s de %s objetos.", int(got), int(#list)), 1)
     ns.Print("escaneo terminado. Abre Greender para ver qué farmear.")
+    if ns.History then ns.Try("History.Record", ns.History.Record, scan, priced, time()) end
+    if ns.Engine and ns.Engine.Invalidate then ns.Try("Engine.Invalidate", ns.Engine.Invalidate) end
     ns.Notify("scan-finished", scan)
   end
 
@@ -480,7 +484,10 @@ function ns.StartDeep(scan)
     scan.deep[key] = { time = time(), ladder = ladder, units = units, rows = n, full = full and true or false }
     local item = scan.items[key]
     if item and (scan.mode == "browse" or not item.ladder) then item.ladder = ladder end
-    if #ladder > 0 then got = got + 1 end
+    if #ladder > 0 then
+      got = got + 1
+      priced[#priced + 1] = key
+    end
   end
 
   local waitingFor

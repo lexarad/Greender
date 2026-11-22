@@ -404,9 +404,61 @@ function UI.Refresh(id)
   refreshPrices()
 end
 
+-- Tras actualizar con el juego abierto faltan archivos nuevos: las secciones podrían fallar,
+-- así que la ventana solo enseña cómo terminar. Escaneo y sesiones siguen por su cuenta.
+local RESTART = "reinicia"
+local restartPage
+
+local function buildRestart()
+  local p = CreateFrame("Frame", nil, main.body)
+  p:SetAllPoints(main.body)
+  local box = UI.Frame(p, "panel", "border")
+  box:SetPoint("TOPLEFT", 0, -40)
+  box:SetPoint("TOPRIGHT", 0, -40)
+  box:SetHeight(196)
+  local bar = box:CreateTexture(nil, "ARTWORK")
+  bar:SetPoint("TOPLEFT", 1, -1); bar:SetPoint("BOTTOMLEFT", 1, 1); bar:SetWidth(3)
+  bar:SetColorTexture(UI.Color("amber"))
+  local inner = UI.ContentWidth() - 2 * 32
+  p.title = UI.Text(box, { size = T.size.hero, font = "title", wrap = true })
+  p.title:SetPoint("TOPLEFT", 32, -32)
+  p.title:SetWidth(inner)
+  p.text = UI.Text(box, { size = T.size.h2, wrap = true, valign = "TOP",
+    text = "Cierra el juego del todo y vuelve a abrirlo para terminar.\nCon /reload no basta." })
+  p.text:SetPoint("TOPLEFT", p.title, "BOTTOMLEFT", 0, -16)
+  p.text:SetWidth(inner)
+  p.note = UI.Text(box, { size = T.size.small, color = "muted", wrap = true, valign = "TOP",
+    text = "Mientras tanto, el escaneo de la subasta y las sesiones de farmeo siguen funcionando y se guardan." })
+  p.note:SetPoint("TOPLEFT", p.text, "BOTTOMLEFT", 0, -20)
+  p.note:SetWidth(inner)
+  p:Hide()
+  return p
+end
+
+local function showRestart()
+  for _, other in pairs(UI.sections) do
+    if other.page then other.page:Hide() end
+  end
+  for _, item in pairs(nav) do item:Hide() end
+  main.prices:Hide()
+  if not main:IsShown() then
+    main:Show()
+    sound("IG_MAINMENU_OPEN")
+  end
+  current = RESTART
+  UI.ClosePopup()
+  main.title:SetText("Hay que reiniciar el juego")
+  UI.SetContext("")
+  restartPage = restartPage or buildRestart()
+  restartPage.title:SetText("Greender se ha actualizado a la " .. ns.VERSION .. ".")
+  restartPage:Show()
+  refreshFooter()
+end
+
 function UI.Show(id, arg)
   if not main then build() end
   UI.DB()
+  if ns.NeedsRestart and ns.NeedsRestart() then return showRestart() end
   id = id or UI.DB().tab or "hoy"
   local def = UI.sections[id] or UI.sections.hoy
   id = def.id
@@ -427,6 +479,7 @@ function UI.Show(id, arg)
   paintNav()
   refreshFooter()
   refreshPrices()
+  if def.OnShow then ns.Try("ui-show-" .. id, def.OnShow, p, arg) end
   if def.Refresh then def.Refresh(p, arg) end
   if UI.OnShown then UI.OnShown(id) end
 end

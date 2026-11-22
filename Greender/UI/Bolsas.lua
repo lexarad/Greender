@@ -16,6 +16,16 @@ local function charOptions()
   return opts
 end
 
+-- Marca tras «Subasta»: el consejo si lo hay; si no, la flecha cuando sube o baja. Nada en las demás salidas.
+local function rowMark(r)
+  if r.channel ~= "subasta" then return r.channel end
+  local t = UI.RowTrend(r)
+  if not t then return r.channel end
+  local word, color = UI.SellAdvice(t, r.channel)
+  local arrow = (t.trend == "up" or t.trend == "down") and t.trend or nil
+  return r.channel, word, color, arrow
+end
+
 local function build(p)
   local top = UI.Card(p)
   top:SetPoint("TOPLEFT")
@@ -60,11 +70,21 @@ local function build(p)
     columns = {
       { title = "Objeto", width = 232, kind = "item", get = function(r) return r.id, r.name, r.quality, r.count end },
       { title = "Dónde", width = 60, kind = "text", get = function(r) return r.where == "banco" and "Banco" or "Bolsas", "muted" end },
-      { title = "Qué hacer", width = 96, kind = "badge", get = function(r) return r.channel end },
+      { title = "Qué hacer", width = 104, kind = "badge", get = rowMark },
       { title = "Cada uno", width = 96, align = "RIGHT", kind = "money", get = function(r) return r.unit end },
       { title = "Total", width = 104, align = "RIGHT", kind = "money", get = function(r) return r.total end },
     },
-    onEnter = function(row, r) UI.ItemTooltip(row, r.id) end,
+    onEnter = function(row, r)
+      UI.ItemTooltip(row, r.id)
+      local _, _, advice = UI.SellAdvice(UI.RowTrend(r), r.channel)
+      if GameTooltip and (advice or r.channel == "subasta") then
+        GameTooltip:AddLine(" ")
+        if advice then GameTooltip:AddLine(advice, 1, 1, 1, true) end
+        GameTooltip:AddLine("Clic: ver la gráfica de precios", 0.31, 0.765, 0.435)
+        GameTooltip:Show()
+      end
+    end,
+    onClick = function(r) if r.id and r.channel == "subasta" then UI.Show("subasta", { item = r.id }) end end,
   })
   p.list:SetPoint("TOPLEFT", 0, -96 - T.gap - 52 - T.pad)
   p.list:SetPoint("BOTTOMRIGHT")
