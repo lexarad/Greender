@@ -152,10 +152,13 @@ UI.OnShown = function() updateDot() end
 -- Hasta que se complete o se descarte, la ventana se abre sola en la guía al entrar: no al
 -- recargar la interfaz, nunca en combate (espera a salir) y como mucho una vez al día por personaje.
 -- Si no se abre, el punto verde de «Primeros pasos» sigue avisando.
+-- Quien ya ha llegado a «Hoy» (paso 3) sabe usar la ventana: desde ahí la guía no se abre sola.
+local AUTO_OPEN_LAST_STEP = 3
+
 local function autoOpen()
   local guide = UI.DB().guide
   local _, cur = UI.GuideProgress()
-  if guide.dismissed or guide.done or not cur then return end
+  if guide.dismissed or guide.done or not cur or cur > AUTO_OPEN_LAST_STEP then return end
   if UI.IsOpen() then return end
   local key = ns.CharKey and ns.CharKey() or "?"
   local today = date("%Y-%m-%d")
