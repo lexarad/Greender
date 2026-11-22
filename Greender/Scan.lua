@@ -290,8 +290,16 @@ function ns.StartReplicate()
   end
   GreenderDB.meta.lastReplicate = time()
   ns.Log("replicate start")
-  status("Pidiendo la lista completa al servidor…", 0.05)
   ns.Notify("scan-start", "replicate")
+  -- El servidor tarda en contestar y no da avance: sin los segundos corriendo parece colgado.
+  local started = time()
+  local function waitingTick()
+    if not (current and current.scan == s and current.waiting) then return end
+    local sec = time() - started
+    status(string.format("Tarda cerca de un minuto. Van %d s.", sec), 0.02 + 0.08 * math.min(1, sec / 60))
+    ns.After(1, "replicate-wait", waitingTick)
+  end
+  waitingTick()
   C_AuctionHouse.ReplicateItems()
   ns.After(REPLICATE_TIMEOUT, "replicate-timeout", function()
     if current and current.scan == s and current.waiting then

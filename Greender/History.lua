@@ -434,7 +434,8 @@ function H.Stats()
   if out.first and type(date) == "function" then
     span = format(" (del %s al %s)", date("%d/%m", H.Noon(out.first)), date("%d/%m", H.Noon(out.last)))
   end
-  out.text = format("Histórico de precios: %d objetos, %d días%s · Auctionator: %s", out.items, out.days, span,
+  out.text = format("Histórico de precios: %d objetos, %d %s%s · Auctionator: %s", out.items, out.days,
+    out.days == 1 and "día" or "días", span,
     out.auctionator and "aporta su histórico" or "no está cargado")
   return out
 end
