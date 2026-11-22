@@ -50,7 +50,7 @@ local function readProfessions()
   return list
 end
 
--- Recorre bolsas y devuelve id → unidades y el detalle de cada objeto distinto.
+-- Recorre bolsas y devuelve id -> unidades y el detalle de cada objeto distinto.
 function ns.ReadContainers(bagIDs)
   local counts, detail = {}, {}
   local seen = {}
@@ -132,8 +132,9 @@ ns.Command("yo", "guarda nivel, profesiones, oro y bolsas", function()
   local c = ns.SnapshotCharacter("comando")
   local profs = {}
   for _, p in ipairs(c.professions) do profs[#profs + 1] = string.format("%s %s/%s", p.name, tostring(p.rank), tostring(p.max)) end
-  ns.Print("nivel %d · %s · %s", c.level or 0, ns.Money(c.money), table.concat(profs, ", "))
-  ns.Print("abre cada ventana de profesión una vez para guardar tus recetas; luego /reload.")
+  local tail = #profs > 0 and (" · " .. table.concat(profs, ", ")) or ""
+  ns.Print("nivel %d · %s%s", c.level or 0, ns.Money(c.money), tail)
+  if ns.Show then ns.Show("bolsas") end
 end)
 
 ns.On("BANKFRAME_OPENED", "char", function()

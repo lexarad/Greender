@@ -1,6 +1,6 @@
 local ADDON, ns = ...
 
-ns.VERSION = "0.2.0"
+ns.VERSION = "0.3.0"
 ns.DB_VERSION = 1
 ns.MAX_ERRORS = 50
 ns.MAX_LOG = 200
@@ -69,7 +69,7 @@ function ns.RecordError(where, msg, stack)
   }, ns.MAX_ERRORS)
   errorsThisSession = errorsThisSession + 1
   if errorsThisSession <= 3 then
-    ns.Print("error en %s (queda guardado tras /reload): %s", where, tostring(msg))
+    ns.Print("error en %s: %s (detalles en Ajustes, «Comprobar el addon»)", where, tostring(msg))
   end
 end
 
@@ -122,6 +122,23 @@ function ns.Off(event, key)
   end
 end
 
+-- Avisos internos entre módulos (escaneo, sesión, subasta) para que la interfaz
+-- se entere sin que el resto del addon dependa de ella.
+local listeners = {}
+
+function ns.Listen(topic, key, fn)
+  listeners[topic] = listeners[topic] or {}
+  listeners[topic][key] = fn
+end
+
+function ns.Notify(topic, ...)
+  local list = listeners[topic]
+  if not list then return end
+  for key, fn in pairs(list) do
+    ns.Try(topic .. ":" .. key, fn, ...)
+  end
+end
+
 eventFrame:SetScript("OnEvent", function(_, event, ...)
   local list = handlers[event]
   if not list then return end
@@ -156,7 +173,7 @@ function ns.SuffixFromLink(link)
   local i = 0
   for part in (fields .. ":"):gmatch("([^:]*):") do
     i = i + 1
-    if i == 8 then return tonumber(part) or 0 end
+    if i == 7 then return tonumber(part) or 0 end
   end
   return 0
 end
@@ -206,6 +223,7 @@ ns.On("ADDON_LOADED", "core", function(name)
   initDB()
   ns.Off("ADDON_LOADED", "core")
   if ns.OnDBReady then ns.OnDBReady() end
+  ns.Notify("db-ready")
 end)
 
 ns.On("PLAYER_LOGIN", "core", function()
@@ -227,46 +245,32 @@ ns.On("PLAYER_LOGOUT", "core", function()
   GreenderDB.meta.lastWrite = time()
 end)
 
--- Comandos
+-- Comandos: cada uno hace algo visible (la interfaz abre su sección). El chat
+-- queda para una línea de confirmación como mucho.
 ns.commands = {}
 
 function ns.Command(name, help, fn)
   ns.commands[name] = { help = help, fn = fn }
 end
 
-local ORDER = { "escanear", "rapido", "vigilados", "sesion", "yo", "diag", "estado", "errores", "ayuda" }
-
-ns.Command("ayuda", "esta lista", function()
-  ns.Print("comandos (/greender o /gr):")
-  for _, name in ipairs(ORDER) do
-    local cmd = ns.commands[name]
-    if cmd then DEFAULT_CHAT_FRAME:AddMessage("  /gr " .. name .. " — " .. cmd.help) end
-  end
-end)
-
-ns.Command("errores", "cuántos errores hay guardados (borrar: /gr errores borrar)", function(arg)
+ns.Command("errores", "abre la comprobación del addon (borrar: /gr errores borrar)", function(arg)
   if arg == "borrar" then
     wipe(GreenderDB.errors)
     ns.Print("errores borrados.")
-    return
   end
-  ns.Print("%d errores guardados. Haz /reload para escribirlos en disco.", #GreenderDB.errors)
+  if ns.Show then
+    ns.Show("ajustes", { diag = true })
+  elseif arg ~= "borrar" then
+    ns.Print("%d errores guardados.", #GreenderDB.errors)
+  end
 end)
 
-ns.Command("estado", "resumen de lo guardado", function()
-  local db = GreenderDB
-  local last = db.scans[#db.scans]
-  ns.Print("versión %s · inicios %d · recargas %d", ns.VERSION, db.meta.loginCount, db.meta.reloadCount)
-  if last then
-    ns.Print("último escaneo: %s, modo %s, %d objetos distintos", date("%d/%m %H:%M", last.time), last.mode or "?", last.itemCount or 0)
-  else
-    ns.Print("aún no hay escaneos.")
-  end
-  if db.activeSession then
-    ns.Print("sesión de farmeo en marcha desde %s.", date("%H:%M", db.activeSession.start))
-  end
-  ns.Print("%d sesiones, %d desencantamientos, %d errores.", #db.sessions, #db.disenchants, #db.errors)
-end)
+local ALIASES = {
+  scan = "escanear", ["sesión"] = "sesion", session = "sesion", help = "ayuda", status = "estado",
+  errors = "errores", me = "yo", ["rápido"] = "rapido", ["guía"] = "guia", pasos = "guia",
+  options = "ajustes", opciones = "ajustes", config = "ajustes", price = "precio", bags = "bolsas",
+  today = "hoy", subastas = "subasta", ah = "subasta",
+}
 
 SLASH_GREENDER1 = "/greender"
 SLASH_GREENDER2 = "/gr"
@@ -275,14 +279,16 @@ SlashCmdList["GREENDER"] = function(msg)
     msg = strtrim(msg or "")
     local name, rest = msg:match("^(%S*)%s*(.-)$")
     name = (name or ""):lower()
-    if name == "" then name = "ayuda" end
-    local aliases = { scan = "escanear", ["sesión"] = "sesion", session = "sesion", help = "ayuda", status = "estado", errors = "errores", me = "yo", ["rápido"] = "rapido" }
-    name = aliases[name] or name
+    name = ALIASES[name] or name
     local cmd = ns.commands[name]
-    if not cmd then
-      ns.Print("no conozco «%s». Escribe /gr ayuda.", name)
+    if name == "" or not cmd then
+      if ns.Show then
+        if name ~= "" then ns.Print("no conozco «%s»: te abro la guía.", name) end
+        return ns.Show(name == "" and nil or "guia")
+      end
+      if name ~= "" then ns.Print("no conozco «%s».", name) end
       return
     end
-    cmd.fn(rest ~= "" and rest:lower() or nil)
+    cmd.fn(rest ~= "" and rest:lower() or nil, rest)
   end)
 end

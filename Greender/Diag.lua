@@ -54,13 +54,24 @@ function ns.HasAPI(path)
   return type(resolve(path)) == "function"
 end
 
+-- Un solo marco de sonda para todas las comprobaciones: los marcos no se liberan nunca.
+local probe
+
 local function checkEvents()
-  local probe = CreateFrame("Frame")
+  probe = probe or CreateFrame("Frame")
+  local valid = C_EventUtils and C_EventUtils.IsEventValid
   local result = {}
   for _, event in ipairs(EVENTS) do
-    local ok = pcall(probe.RegisterEvent, probe, event)
+    local ok
+    if valid then
+      local okValid, isValid = pcall(valid, event)
+      ok = okValid and isValid and true or false
+    end
+    if ok ~= false then
+      ok = pcall(probe.RegisterEvent, probe, event)
+      if ok then probe:UnregisterEvent(event) end
+    end
     result[event] = ok and true or false
-    if ok then probe:UnregisterEvent(event) end
   end
   return result
 end
@@ -112,8 +123,9 @@ function ns.RunDiag(silent)
     if not ns.ahOpen then
       ns.Print("repite /gr diag con la subasta abierta para completar la parte de subasta.")
     end
-    ns.Print("haz /reload para que se escriba en disco.")
   end
+  d.missing = missing
+  d.checked = #FUNCTIONS
   return d
 end
 
@@ -130,6 +142,10 @@ function ns.DiagAuctionHouse()
   return a
 end
 
-ns.Command("diag", "diagnóstico del cliente (mejor con la subasta abierta)", function()
-  ns.RunDiag(false)
+ns.Command("diag", "comprobación del addon", function()
+  if ns.Show then
+    ns.Show("ajustes", { diag = true })
+  else
+    ns.RunDiag(false)
+  end
 end)

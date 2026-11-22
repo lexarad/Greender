@@ -12,7 +12,12 @@ ns.ahOpen = false
 local current -- operación en curso: { kind = "replicate" | "browse" | "deep", scan = ... }
 
 local function status(text, fraction)
-  if ns.UIStatus then ns.UIStatus(text, fraction) end
+  ns.Notify("scan-progress", text, fraction)
+end
+
+local function int(n)
+  if ns.UI and ns.UI.Int then return ns.UI.Int(n) end
+  return tostring(math.floor(tonumber(n) or 0))
 end
 
 function ns.ReplicateWait()
@@ -20,8 +25,34 @@ function ns.ReplicateWait()
   return math.max(0, REPLICATE_COOLDOWN - (time() - last))
 end
 
+-- Último escaneo completo propio si aún corre la espera del servidor: repetir ahora solo podría
+-- hacer el rápido, que es peor. Devuelve el escaneo y los segundos que faltan.
+function ns.FreshFullScan()
+  local wait = ns.ReplicateWait()
+  if wait <= 0 then return nil end
+  local last = GreenderDB.meta.lastReplicate or 0
+  local scans = GreenderDB.scans or {}
+  for i = #scans, 1, -1 do
+    local s = scans[i]
+    if s.mode == "replicate" then
+      if (s.time or 0) >= last and s.finished and not s.partial then return s, wait end
+      return nil
+    end
+  end
+  return nil
+end
+
+-- Tope de lo que tarda la búsqueda de precios exactos de n objetos (cada uno espera como mucho DEEP_TIMEOUT).
+function ns.DeepMaxMinutes(n)
+  return math.max(1, math.ceil((n or 0) * DEEP_TIMEOUT / 60))
+end
+
 function ns.IsBusy()
   return current ~= nil
+end
+
+function ns.BusyKind()
+  return current and current.kind or nil
 end
 
 local function newScan(mode)
@@ -95,6 +126,7 @@ end
 local function finishScan(s, extra)
   local pending = {}
   local count = 0
+  local ids = {}
   for key, a in pairs(s._agg) do
     local item = {
       id = a.id, suffix = a.suffix, name = a.name, quality = a.quality, n = a.n, units = a.units,
@@ -102,7 +134,10 @@ local function finishScan(s, extra)
     }
     if a.prices then item.ladder = ladderFrom(a.prices) end
     s.items[key] = item
-    count = count + 1
+    if not ids[a.id] then
+      ids[a.id] = true
+      count = count + 1
+    end
     if not fillStatic(item, s._links[key]) then
       pending[#pending + 1] = key
       if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(a.id) end
@@ -121,11 +156,14 @@ local function finishScan(s, extra)
     current = nil
     ns.Log("scan done mode=%s total=%d items=%d incomplete=%d", s.mode, s.total, s.itemCount, s.incomplete)
     ns.SnapshotCharacter("scan")
-    status(string.format("Hecho: %d objetos. Escribe /reload para guardarlo.", s.itemCount), 1)
-    ns.Print("escaneo %s terminado: %d %s, %d objetos distintos, %d incompletas, %d s.",
-      s.mode == "replicate" and "completo" or "rápido", s.total, s.mode == "replicate" and "subastas" or "filas",
-      s.itemCount, s.incomplete, s.duration)
-    if extra then extra(s) else ns.Print("escribe /reload para guardarlo en disco.") end
+    status(string.format("Hecho: %s objetos.", int(s.itemCount)), 1)
+    ns.Notify("scan-done", s)
+    if extra then
+      extra(s)
+    else
+      ns.Print("escaneo terminado: %d objetos. Abre Greender para ver qué farmear.", s.itemCount)
+      ns.Notify("scan-finished", s)
+    end
   end
 
   local function retry()
@@ -189,7 +227,7 @@ local function replicateRetry(s, indices, round)
       if not readReplicate(s, idx, playerName, last) then still[#still + 1] = idx end
     end
     if #still > 0 and not last then
-      status(string.format("Reintentando %d subastas sin datos…", #still), 0.95)
+      status(string.format("Reintentando %s subastas sin datos…", int(#still)), 0.95)
       replicateRetry(s, still, round + 1)
     else
       finishScan(s)
@@ -214,7 +252,7 @@ local function processReplicate(s)
       if not readReplicate(s, idx, playerName, false) then retry[#retry + 1] = idx end
     end
     i = stop
-    status(string.format("Leyendo subastas: %d de %d", i, total), 0.1 + 0.85 * i / total)
+    status(string.format("%s de %s subastas", int(i), int(total)), 0.1 + 0.85 * i / total)
     if i < total then
       ns.After(0, "scan-replicate", step)
     elseif #retry > 0 then
@@ -230,12 +268,11 @@ function ns.StartReplicate()
   if not ns.ahOpen then return ns.Print("abre primero la casa de subastas.") end
   if current then return ns.Print("ya hay un escaneo en marcha.") end
   if not ns.HasAPI("C_AuctionHouse.ReplicateItems") then
-    ns.Print("este cliente no permite el escaneo completo; hago el rápido.")
     return ns.StartBrowse(true)
   end
   local wait = ns.ReplicateWait()
   if wait > 0 then
-    return ns.Print("el escaneo completo se podrá repetir en %d min %d s. Mientras tanto: /gr rapido.", math.floor(wait / 60), wait % 60)
+    return ns.StartBrowse(true)
   end
   local s = newScan("replicate")
   current = { kind = "replicate", scan = s, waiting = true }
@@ -253,7 +290,7 @@ function ns.StartReplicate()
   GreenderDB.meta.lastReplicate = time()
   ns.Log("replicate start")
   status("Pidiendo la lista completa al servidor…", 0.05)
-  ns.Print("escaneo completo iniciado. Puede tardar uno o dos minutos; no cierres la subasta.")
+  ns.Notify("scan-start", "replicate")
   C_AuctionHouse.ReplicateItems()
   ns.After(REPLICATE_TIMEOUT, "replicate-timeout", function()
     if current and current.scan == s and current.waiting then
@@ -261,8 +298,8 @@ function ns.StartReplicate()
       current = nil
       ns.RecordError("StartReplicate", "el servidor no devolvió la lista completa en " .. REPLICATE_TIMEOUT .. " s")
       GreenderDB.diag.replicateTimeout = time()
-      status("El escaneo completo no respondió. Prueba /gr rapido.", 0)
-      ns.Print("el escaneo completo no respondió. Prueba el rápido con /gr rapido.")
+      status("El servidor no respondió a tiempo.", 0)
+      ns.Notify("scan-failed", "timeout")
     end
   end)
 end
@@ -316,14 +353,13 @@ function ns.StartBrowse(thenDeep)
     if current ~= op then return end
     stopBrowseEvents()
     finishScan(s, thenDeep and #(ns.WATCHLIST or {}) > 0 and function(scan)
-      ns.Print("ahora consulto la escalera de precios de los objetos vigilados…")
       ns.StartDeep(scan)
     end or nil)
   end
 
   local function nextStep()
     op.lastEvent = GetTime()
-    status(string.format("Navegando la subasta: %d objetos", s.total), math.min(0.9, 0.1 + s.total / 8000))
+    status(string.format("Escaneo rápido: %s objetos leídos", int(s.total)), math.min(0.9, 0.1 + s.total / 8000))
     if C_AuctionHouse.HasFullBrowseResults() then
       complete()
     else
@@ -364,8 +400,8 @@ function ns.StartBrowse(thenDeep)
   end
 
   ns.Log("browse start")
-  status("Navegando la subasta…", 0.05)
-  ns.Print("escaneo rápido iniciado: mínimo y cantidad de cada objeto.")
+  status("Mirando la subasta…", 0.05)
+  ns.Notify("scan-start", "browse")
   whenThrottleReady("browse-start", function()
     C_AuctionHouse.SendBrowseQuery({ searchString = "", sorts = {}, filters = {}, itemClassFilters = {} })
   end)
@@ -417,9 +453,10 @@ function ns.StartDeep(scan)
   if not ns.ahOpen then return ns.Print("abre primero la casa de subastas.") end
   if current then return ns.Print("ya hay un escaneo en marcha.") end
   scan = scan or GreenderDB.scans[#GreenderDB.scans]
-  if not scan then return ns.Print("primero haz un escaneo (/gr escanear).") end
+  if not scan then return ns.Print("primero haz un escaneo.") end
   local list = ns.WATCHLIST or {}
   if #list == 0 then return ns.Print("la lista de vigilados está vacía.") end
+  ns.Notify("scan-start", "deep")
   scan.deep = scan.deep or {}
   current = { kind = "deep" }
   local op = current
@@ -430,8 +467,9 @@ function ns.StartDeep(scan)
     ns.Off("ITEM_SEARCH_RESULTS_UPDATED", "deep")
     if current == op then current = nil end
     ns.Log("deep done %d/%d", got, #list)
-    status(string.format("Vigilados: %d de %d con precios. Escribe /reload.", got, #list), 1)
-    ns.Print("escalera de %d de %d objetos vigilados guardada. Escribe /reload para guardarlo en disco.", got, #list)
+    status(string.format("Hecho: precios exactos de %s de %s objetos.", int(got), int(#list)), 1)
+    ns.Print("escaneo terminado. Abre Greender para ver qué farmear.")
+    ns.Notify("scan-finished", scan)
   end
 
   local nextItem
@@ -464,7 +502,7 @@ function ns.StartDeep(scan)
     index = index + 1
     if index > #list or not ns.ahOpen then return finish() end
     local itemID = list[index]
-    status(string.format("Vigilados: %d de %d", index, #list), index / #list)
+    status(string.format("Precios exactos de tus objetos: %s de %s", int(index), int(#list)), index / #list)
     whenThrottleReady("deep-query", function()
       if current ~= op then return end
       waitingFor = itemID
@@ -489,7 +527,7 @@ end
 ns.On("AUCTION_HOUSE_SHOW", "scan", function()
   ns.ahOpen = true
   if GreenderDB.diag then GreenderDB.diag.ahOpen = ns.DiagAuctionHouse() end
-  if ns.UIOnAuctionShow then ns.UIOnAuctionShow() end
+  ns.Notify("ah", true)
 end)
 
 ns.On("AUCTION_HOUSE_CLOSED", "scan", function()
@@ -502,15 +540,17 @@ ns.On("AUCTION_HOUSE_CLOSED", "scan", function()
     ns.Off("ITEM_SEARCH_RESULTS_UPDATED", "deep")
     if op.kind == "browse" and op.scan then
       op.scan.partial = true
-      ns.Print("cerraste la subasta: guardo lo que llevaba del escaneo rápido.")
+      ns.Print("cerraste la subasta: guardo lo que llevaba del escaneo.")
       finishScan(op.scan)
     else
-      ns.Print("cerraste la subasta: la consulta de vigilados se queda a medias.")
+      ns.Notify("scan-failed", "closed")
     end
   end
+  ns.Notify("ah", false)
 end)
 
 function ns.StartBest()
+  if ns.FreshFullScan() then return false end
   if ns.HasAPI("C_AuctionHouse.ReplicateItems") and ns.ReplicateWait() == 0 then
     ns.StartReplicate()
   else
@@ -518,6 +558,4 @@ function ns.StartBest()
   end
 end
 
-ns.Command("escanear", "escaneo completo si está disponible; si no, el rápido", function() ns.StartBest() end)
-ns.Command("rapido", "escaneo rápido (mínimo por objeto) y escalera de los vigilados", function() ns.StartBrowse(true) end)
-ns.Command("vigilados", "solo la escalera de precios de los objetos vigilados", function() ns.StartDeep() end)
+-- Los comandos /gr escanear, rapido y vigilados se registran en UI\Commands.lua.

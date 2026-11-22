@@ -32,7 +32,7 @@ end
 local idleCheck
 
 local function startSession(auto)
-  if S() then return ns.Print("ya hay una sesión en marcha. Párala con /gr sesion.") end
+  if S() then return end
   local _, name = ns.CharKey()
   local mapID = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player") or nil
   local bags = ns.ReadContainers(ns.BagIDs())
@@ -46,14 +46,9 @@ local function startSession(auto)
   }
   transient.kills, transient.corpses, transient.targets = {}, {}, {}
   ns.Log("session start %s auto=%s", tostring(zoneName()), tostring(auto and true or false))
-  if auto then
-    ns.Print("sesión de farmeo automática iniciada en %s. Se cierra sola tras %d min sin saquear; /gr sesion la para ya.",
-      zoneName() or "?", IDLE_CLOSE / 60)
-  else
-    ns.Print("sesión de farmeo iniciada en %s. Farmea con normalidad; al acabar, /gr sesion otra vez.", zoneName() or "?")
-  end
+  ns.Print("sesión de farmeo en marcha en %s.", zoneName() or "?")
   idleCheck()
-  if ns.UISession then ns.UISession() end
+  ns.Notify("session")
 end
 
 local function closeZoneTime(s, now)
@@ -77,20 +72,26 @@ local function stopSession(reason, at)
   local minutes = math.max(1, math.floor((s.stop - s.start) / 60 + 0.5))
   if s.auto and s.killCounts.loot < MIN_AUTO_CORPSES then
     ns.Log("session discard %s min=%d loot=%d", reason, minutes, s.killCounts.loot)
-    ns.Print("sesión automática descartada: %d cadáveres saqueados (hacen falta %d para guardarla).",
-      s.killCounts.loot, MIN_AUTO_CORPSES)
-    if ns.UISession then ns.UISession() end
+    ns.Notify("session")
     return
   end
   GreenderDB.sessions[#GreenderDB.sessions + 1] = s
   ns.Log("session stop %s min=%d", reason, minutes)
   local best = math.max(s.killCounts.died or 0, s.killCounts.xp, s.killCounts.loot)
-  ns.Print("sesión guardada: %d min, %d muertes, %s recogido del suelo, %d muertes tuyas.",
-    minutes, best, ns.Money(s.lootMoney), s.deaths)
-  ns.Print("escribe /reload para guardarla en disco; después la lee el analizador.")
-  if ns.UISession then ns.UISession() end
+  ns.Print("sesión guardada: %d min, %d %s.", minutes, best, best == 1 and "muerte" or "muertes")
+  ns.Notify("session", s)
 end
 ns.StopSession = stopSession
+ns.StartSession = startSession
+ns.MIN_AUTO_CORPSES = MIN_AUTO_CORPSES
+ns.IDLE_CLOSE = IDLE_CLOSE
+
+function ns.AutoSessionEnabled() return autoEnabled() and true or false end
+
+function ns.SetAutoSession(on)
+  if on then GreenderDB.autoSession = nil else GreenderDB.autoSession = false end
+  ns.Notify("session")
+end
 
 -- Una sola cadena de C_Timer viva mientras haya sesión; tras /reload el estado
 -- de Lua se reinicia y PLAYER_ENTERING_WORLD la vuelve a lanzar.
@@ -108,17 +109,19 @@ idleCheck = function()
   end)
 end
 
-ns.Command("sesion", "empieza o termina una sesión de farmeo (también: inicio, fin; auto: arranque automático sí/no)", function(arg)
+-- Sin argumento solo abre la sección: un toggle a ciegas cortaba sesiones sin querer.
+ns.Command("sesion", "sesión de farmeo (inicio, fin, auto)", function(arg)
   if arg == "auto" then
-    GreenderDB.autoSession = not autoEnabled()
-    return ns.Print("arranque automático de sesión %s.", autoEnabled() and "activado" or "desactivado")
+    ns.SetAutoSession(not autoEnabled())
+    ns.Print("sesión automática %s.", autoEnabled() and "activada" or "desactivada")
+  elseif arg == "inicio" or arg == "empezar" then
+    startSession()
+  elseif arg == "fin" or arg == "parar" then
+    if S() then stopSession("comando") end
+  elseif not ns.Show then
+    if S() then stopSession("comando") else startSession() end
   end
-  if arg == "inicio" or arg == "empezar" then return startSession() end
-  if arg == "fin" or arg == "parar" then
-    if not S() then return ns.Print("no hay ninguna sesión en marcha.") end
-    return stopSession("comando")
-  end
-  if S() then stopSession("comando") else startSession() end
+  if ns.Show then ns.Show("sesion") end
 end)
 
 -- Muertes: UNIT_DIED de bichos que has tenido de objetivo ----------------------
@@ -321,7 +324,7 @@ ns.On("PLAYER_ENTERING_WORLD", "session", function(isInitialLogin)
   s.xpLast, s.xpMaxLast = UnitXP("player"), UnitXPMax("player")
   s.zoneSince = s.zoneSince or time()
   idleCheck()
-  ns.Print("sigue en marcha la sesión de farmeo empezada a las %s.", date("%H:%M", s.start))
+  ns.Notify("session")
 end)
 
 ns.On("PLAYER_LOGOUT", "session", function()
