@@ -497,6 +497,13 @@ function UI.Toggle(id)
   end
 end
 
+-- Bindings.xml llama a esta global; los nombres salen en Opciones > Atajos > AddOns.
+BINDING_HEADER_GREENDER = "Greender"
+BINDING_NAME_GREENDER_TOGGLE = "Abrir o cerrar Greender"
+function Greender_ToggleWindow()
+  ns.Try("ui-binding", UI.Toggle)
+end
+
 function UI.Current()
   return current
 end

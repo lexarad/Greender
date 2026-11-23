@@ -190,7 +190,193 @@ function UI.ItemTooltip(owner, id)
   else
     GameTooltip:SetHyperlink("item:" .. id)
   end
+  -- Solo anuncia atajos donde el clic los atiende (filas con itemOf o marcos marcados con itemClicks).
+  if owner and owner.itemClicks then UI.AddItemClickHints(GameTooltip, id) end
   GameTooltip:Show()
+end
+
+-- Clics sobre objetos ---------------------------------------------------------
+-- Todo nace de un clic del jugador: rellena el buscador y lo lanza, nunca compra, puja ni publica.
+
+local function modified(action, key)
+  if IsModifiedClick then
+    local ok, v = pcall(IsModifiedClick, action)
+    if ok and v ~= nil then return v and true or false end
+  end
+  return key and key() and true or false
+end
+
+local function shiftDown() return modified("CHATLINK", IsShiftKeyDown) end
+local function ctrlDown() return modified("DRESSUP", IsControlKeyDown) end
+
+local function itemNameLink(id)
+  local name, link
+  if C_Item and C_Item.GetItemInfo then name, link = C_Item.GetItemInfo(id) end
+  if not name and GetItemInfo then name, link = GetItemInfo(id) end
+  if not name and C_Item and C_Item.GetItemNameByID then name = C_Item.GetItemNameByID(id) end
+  return ns.SafeStr(name), ns.SafeStr(link)
+end
+
+-- Una sola acción pendiente: si el jugador pulsa otro objeto antes de que llegue el nombre, gana el último.
+local pending
+local function withItem(id, fn)
+  local name, link = itemNameLink(id)
+  if name and link then return fn(name, link) end
+  pending = { id = id, fn = fn }
+  ns.On("ITEM_DATA_LOAD_RESULT", "ui-item-click", function(loaded, success)
+    if not pending or tonumber(loaded) ~= pending.id then return end
+    local p = pending
+    pending = nil
+    ns.Off("ITEM_DATA_LOAD_RESULT", "ui-item-click")
+    if success == false then return ns.Print("no se ha podido cargar el objeto %d.", p.id) end
+    local n, l = itemNameLink(p.id)
+    if n then ns.Try("ui-item-click", p.fn, n, l or ("item:" .. p.id)) end
+  end)
+  if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+  return true
+end
+
+local function activeChatBox()
+  local get = (ChatFrameUtil and ChatFrameUtil.GetActiveWindow) or ChatEdit_GetActiveWindow
+  if not get then return nil end
+  local ok, box = pcall(get)
+  return ok and box or nil
+end
+
+local function chatLocked()
+  return C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() or false
+end
+
+local function linkInChat(link)
+  if chatLocked() then return false end
+  local insert = (ChatFrameUtil and ChatFrameUtil.InsertLink) or ChatEdit_InsertLink
+  -- Con una caja abierta solo se inserta: abrir el chat otra vez borraría lo que el jugador está escribiendo.
+  if activeChatBox() then return insert and insert(link) and true or false end
+  local open = (ChatFrameUtil and ChatFrameUtil.OpenChat) or ChatFrame_OpenChat
+  if open then open(link) return true end
+  return false
+end
+
+local function canDressUp(id)
+  local check = (C_Item and C_Item.IsDressableItemByID) or IsDressableItem
+    or (C_Item and C_Item.IsEquippableItem) or IsEquippableItem
+  if not check then return false end
+  local ok, v = pcall(check, id)
+  return ok and v and true or false
+end
+
+local function visible(f)
+  return type(f) == "table" and type(f.IsVisible) == "function" and f:IsVisible() and true or false
+end
+
+local function searchAuctionator(name)
+  local api = type(Auctionator) == "table" and type(Auctionator.API) == "table" and Auctionator.API.v1
+  if type(api) ~= "table" or type(api.MultiSearchExact) ~= "function" then return false end
+  return pcall(api.MultiSearchExact, ADDON, { name })
+end
+
+-- Pestaña Comprar de Blizzard. La API de AuctionHouseFrame no está en disco: cada paso se comprueba.
+local function searchBlizzard(name)
+  local f = AuctionHouseFrame
+  if not visible(f) then return false end
+  local bar = f.SearchBar
+  if type(bar) ~= "table" or type(bar.StartSearch) ~= "function" then return false end
+  if not visible(bar) then
+    local mode = AuctionHouseFrameDisplayMode and AuctionHouseFrameDisplayMode.Buy
+    if mode and type(f.SetDisplayMode) == "function" then
+      pcall(f.SetDisplayMode, f, mode)
+    else
+      local tab = AuctionHouseFrameBuyTab or f.BuyTab
+      if type(tab) == "table" and type(tab.Click) == "function" then pcall(tab.Click, tab) end
+    end
+    if not visible(bar) then return false end
+  end
+  if type(bar.SetSearchText) == "function" then
+    if not pcall(bar.SetSearchText, bar, name) then return false end
+  elseif type(bar.SearchBox) == "table" and type(bar.SearchBox.SetText) == "function" then
+    bar.SearchBox:SetText(name)
+  else
+    return false
+  end
+  return pcall(bar.StartSearch, bar)
+end
+
+local function searchAuctionHouse(name)
+  -- Una búsqueda a mano a mitad de un escaneo por navegación mezclaría resultados.
+  if ns.IsBusy and ns.IsBusy() then
+    return ns.Print("Greender está escaneando; busca «%s» cuando termine.", name)
+  end
+  local done
+  if visible(AuctionatorShoppingFrame) then
+    done = searchAuctionator(name) or searchBlizzard(name)
+  else
+    done = searchBlizzard(name) or searchAuctionator(name)
+  end
+  if not done then ns.Print("no he podido buscar «%s»; escríbelo en el buscador de la subasta.", name) end
+end
+
+-- Devuelve true si el clic queda atendido; false para que siga el clic normal de la fila.
+function UI.HandleItemClick(itemID, mouseButton)
+  local id = tonumber(itemID)
+  if not id then return false end
+  local right = mouseButton == "RightButton"
+  if shiftDown() then
+    if activeChatBox() or not ns.ahOpen then
+      withItem(id, function(_, link) linkInChat(link) end)
+    else
+      withItem(id, function(name) searchAuctionHouse(name) end)
+    end
+    return true
+  end
+  if ctrlDown() and not right then
+    local dress = DressUpLink or DressUpItemLink
+    if not dress or not canDressUp(id) then return false end
+    withItem(id, function(_, link) dress(link) end)
+    return true
+  end
+  if right then
+    if ns.ahOpen then
+      withItem(id, function(name) searchAuctionHouse(name) end)
+    else
+      ns.Show("subasta", { item = id })
+    end
+    return true
+  end
+  return false
+end
+
+function UI.ItemClickHints(id)
+  local lines = {}
+  if ns.ahOpen then
+    lines[#lines + 1] = "Clic derecho: buscar en la subasta"
+  else
+    lines[#lines + 1] = "Clic derecho: ver la gráfica"
+  end
+  if activeChatBox() or not ns.ahOpen then lines[#lines + 1] = "Mayús+clic: enlazar en el chat" end
+  if id and (DressUpLink or DressUpItemLink) and canDressUp(tonumber(id)) then
+    lines[#lines + 1] = "Ctrl+clic: probártelo"
+  end
+  return lines
+end
+
+function UI.AddItemClickHints(tooltip, id)
+  tooltip = tooltip or GameTooltip
+  if not tooltip then return end
+  local r, g, b = UI.Color("faint")
+  for _, line in ipairs(UI.ItemClickHints(id)) do tooltip:AddLine(line, r, g, b) end
+  tooltip:Show()
+end
+
+-- Para marcos sueltos (un icono, una celda) que enseñan un objeto fuera de UI.List.
+-- Con el atajo atendido no se ejecuta el OnClick que ya tuviera el marco.
+function UI.EnableItemClicks(frame, getItemID)
+  frame.itemClicks = true
+  if frame.RegisterForClicks then frame:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+  local old = frame:GetScript("OnClick")
+  frame:SetScript("OnClick", function(self, mouse, down)
+    if ns.Try("ui-item-click", UI.HandleItemClick, getItemID(self), mouse) then return end
+    if old and mouse ~= "RightButton" then old(self, mouse, down) end
+  end)
 end
 
 function UI.TextTooltip(owner, title, lines)
@@ -946,8 +1132,19 @@ function UI.List(parent, cfg)
       if not self.selected then self.hl:Hide() end
       UI.HideTooltip()
     end)
-    row:SetScript("OnClick", function(self)
-      if cfg.onClick and self.data then ns.Try("ui-list-click", cfg.onClick, self.data, self) end
+    if cfg.itemOf then
+      row.itemClicks = true
+      row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    end
+    row:SetScript("OnClick", function(self, mouse)
+      if not self.data then return end
+      if cfg.itemOf then
+        local id = ns.Try("ui-list-item", cfg.itemOf, self.data)
+        if ns.Try("ui-item-click", UI.HandleItemClick, id, mouse) then return end
+        -- Sin atajo, el derecho sobre algo que no es un objeto no hace nada (no repite el clic izquierdo).
+        if mouse == "RightButton" then return end
+      end
+      if cfg.onClick then ns.Try("ui-list-click", cfg.onClick, self.data, self) end
     end)
     list.rows[i] = row
     return row

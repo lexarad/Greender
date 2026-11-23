@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: Greender
 ## Notes: Te dice qué farmear, qué vender y dónde. Solo lee la subasta: nunca compra, puja ni publica.
-## Author: lexarad
-## Version: 0.4.0
+## Author: lemuaq
+## Version: 0.5.0
 ## X-Curse-Project-ID: 1823644
 ## IconTexture: Interface\AddOns\Greender\Media\logo
 ## AddonCompartmentFunc: Greender_OnAddonCompartmentClick

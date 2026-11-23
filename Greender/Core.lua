@@ -1,6 +1,6 @@
 local ADDON, ns = ...
 
-ns.VERSION = "0.4.0"
+ns.VERSION = "0.5.0"
 ns.DB_VERSION = 1
 ns.MAX_ERRORS = 50
 ns.MAX_LOG = 200

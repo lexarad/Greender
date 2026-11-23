@@ -160,6 +160,9 @@ local function economy()
     fee = num(e.fee) or 0.05, lot = toint(e.lot) or 20,
     baitFactor = num(e.baitFactor) or 0.6, baitUnitsMax = num(e.baitUnitsMax) or 3,
     trend = num(e.trendThreshold) or 0.10,
+    -- Reglas propias de pricing.py (SUPPLY_*, DEPTH_*): llegan en Data.lua; estos son sus mismos valores.
+    supplyBand = num(e.supplyBand) or 0.30, supplyTrend = num(e.supplyTrendThreshold) or 0.20,
+    depthBand = num(e.depthBand) or SHELF_BAND, wallLots = num(e.depthWallLots) or 10,
   }
   return cache.eco
 end
@@ -238,6 +241,22 @@ local function marketMin(ladder, minPrice, eco)
   minPrice = num(minPrice)
   if minPrice and minPrice > 0 then return minPrice end
   return nil
+end
+
+-- pricing.ladder_depth: unidades no cebo a menos de depthBand del mínimo, con el precio más bajo y el más alto.
+local function ladderDepth(ladder, eco)
+  local tiers = cleanLadder(ladder)
+  if #tiers == 0 then return nil end
+  local kept = splitBaits(tiers, eco)
+  local first = kept[1][1]
+  local units, high = 0, first
+  for _, t in ipairs(kept) do
+    if t[1] <= first * (1 + eco.depthBand) then
+      units = units + t[2]
+      if t[1] > high then high = t[1] end
+    end
+  end
+  return units, first, high
 end
 
 local function expectedAverage(entry, shelf, units)
@@ -799,19 +818,20 @@ local LEVEL_DAYS = 14
 local MIN_DAYS = 3
 local MAX_POINTS = 60
 
--- pricing.relative_change: pendiente por mínimos cuadrados × duración / media. `points` ascendentes.
-local function relativeChange(points)
+-- pricing.relative_change: pendiente por mínimos cuadrados × duración / media. `points` ascendentes; `field` es
+-- "min" (precio) o "units" (oferta).
+local function relativeChange(points, field)
   local n = #points
   if n < 3 then return nil end
   local sx, sy = 0, 0
-  for _, p in ipairs(points) do sx, sy = sx + p.day, sy + p.min end
+  for _, p in ipairs(points) do sx, sy = sx + p.day, sy + p[field] end
   local mx, my = sx / n, sy / n
   local span = points[n].day - points[1].day
   if my <= 0 or span <= 0 then return nil end
   local sxx, sxy = 0, 0
   for _, p in ipairs(points) do
     sxx = sxx + (p.day - mx) ^ 2
-    sxy = sxy + (p.day - mx) * (p.min - my)
+    sxy = sxy + (p.day - mx) * (p[field] - my)
   end
   local slope = sxx == 0 and 0 or sxy / sxx
   return slope * span / my
@@ -836,6 +856,102 @@ local function historyScope()
   return H.SetKey(realm, faction), true
 end
 
+local function walled(units)
+  local eco = economy()
+  return units ~= nil and eco.lot > 0 and units >= eco.wallLots * eco.lot
+end
+
+-- pricing.market_advice: consejo que junta precio y oferta. nil o sin datos cuentan como lo normal.
+function E.Advice(level, trend, supply)
+  if level == "expensive" then
+    if supply == "low" then return "sell_now" end
+    return supply == "high" and "sell_soon" or "sell"
+  end
+  if level == "cheap" then
+    if supply == "high" then return "wait_full" end
+    if trend ~= "down" then return "wait" end
+    return nil
+  end
+  if supply == "low" then return "sell_quiet" end
+  if supply == "high" then return "sell_few" end
+  return nil
+end
+
+-- { units, low, high, wall } de una escalera de precios, o nil sin escalera (escaneo rápido).
+function E.LadderDepth(ladder)
+  local units, low, high = ladderDepth(ladder, economy())
+  if not units then return nil end
+  return { units = units, low = low, high = high, wall = walled(units) }
+end
+
+-- Todo lo del histórico a partir de puntos { day, min, units, own } ascendentes y ya recortados.
+local function summarize(id, points, today)
+  local H = ns.History
+  local n = #points
+  if n == 0 then return nil end
+  local own, aux = 0, 0
+  local low, high = points[1].min, points[1].min
+  for _, p in ipairs(points) do
+    if p.time == nil and H and H.Noon then p.time = H.Noon(p.day) end
+    if p.own == false then aux = aux + 1 else own = own + 1 end
+    if p.min < low then low = p.min end
+    if p.min > high then high = p.min end
+  end
+  local last = points[n]
+  local r = { id = id, points = points, days = n, spanDays = last.day - points[1].day, current = last.min,
+              currentDay = last.day, low = low, high = high, enough = n >= MIN_DAYS, units = last.units,
+              source = aux == 0 and "greender" or (own == 0 and "auctionator" or "mixed") }
+  local q = state().quotes[id]
+  local depth = q and q.entry and E.LadderDepth(q.entry.ladder)
+  if depth then r.depth, r.depthLow, r.depthHigh, r.wall = depth.units, depth.low, depth.high, depth.wall end
+  if not r.enough then return r end
+  local eco = economy()
+  local window, before, unitWindow, unitsBefore = {}, {}, {}, {}
+  for _, p in ipairs(points) do
+    local inWindow = p.day >= today - TREND_DAYS + 1
+    local inLevel = p.day >= last.day - LEVEL_DAYS and p.day < last.day
+    if inWindow then window[#window + 1] = p end
+    if inLevel then before[#before + 1] = p.min end
+    if p.units then
+      if inWindow then unitWindow[#unitWindow + 1] = p end
+      if inLevel and p.units > 0 then unitsBefore[#unitsBefore + 1] = p.units end
+    end
+  end
+  r.change = relativeChange(window, "min")
+  if r.change then
+    local t = eco.trend
+    r.trend = r.change > t and "up" or (r.change < -t and "down" or "flat")
+  end
+  if #before >= MIN_DAYS then
+    r.median = median(before)
+    r.levelPct = last.min / r.median - 1
+    r.level = r.levelPct > LEVEL_BAND and "expensive" or (r.levelPct < -LEVEL_BAND and "cheap" or "normal")
+  end
+  -- Regla propia (pricing.supply_level): mucha o poca oferta si las unidades de hoy se apartan más de supplyBand de
+  -- la mediana de los 14 días anteriores con unidades, con al menos 3 de esos días.
+  if last.units and #unitsBefore >= MIN_DAYS then
+    r.unitsMedian = median(unitsBefore)
+    r.supplyPct = last.units / r.unitsMedian - 1
+    local band = eco.supplyBand
+    r.supply = r.supplyPct > band and "high" or (r.supplyPct < -band and "low" or "normal")
+  end
+  r.supplyChange = relativeChange(unitWindow, "units")
+  if r.supplyChange then
+    local t = eco.supplyTrend
+    r.supplyTrend = r.supplyChange > t and "up" or (r.supplyChange < -t and "down" or "flat")
+  end
+  r.advice = E.Advice(r.level, r.trend, r.supply)
+  return r
+end
+
+-- Lo mismo que E.History con puntos dados, sin caché (el visor lo usa con series de prueba).
+function E.Summarize(itemID, points)
+  local id = toint(itemID)
+  local H = ns.History
+  if not id or type(points) ~= "table" then return nil end
+  return summarize(id, points, (H and H.Today and H.Today()) or 0)
+end
+
 local function buildHistory(id)
   local H = ns.History
   if not H or not H.Points then return nil end
@@ -846,14 +962,12 @@ local function buildHistory(id)
     byDay[p.day] = point
     list[#list + 1] = point
   end
-  local nOwn, nAux = #list, 0
   if mine then
     for _, p in ipairs(H.AuctionatorPoints(id) or {}) do
       if not byDay[p.day] then
         local point = { day = p.day, time = H.Noon(p.day), min = p.min, units = p.units, own = false }
         byDay[p.day] = point
         list[#list + 1] = point
-        nAux = nAux + 1
       end
     end
   end
@@ -864,36 +978,7 @@ local function buildHistory(id)
   for i = max(1, #list - MAX_POINTS + 1), #list do
     if list[i].day >= from then points[#points + 1] = list[i] end
   end
-  local n = #points
-  if n == 0 then return nil end
-  local own, aux = 0, 0
-  local low, high = points[1].min, points[1].min
-  for _, p in ipairs(points) do
-    if p.own then own = own + 1 else aux = aux + 1 end
-    if p.min < low then low = p.min end
-    if p.min > high then high = p.min end
-  end
-  local last = points[n]
-  local r = { id = id, points = points, days = n, spanDays = last.day - points[1].day, current = last.min,
-              currentDay = last.day, low = low, high = high, enough = n >= MIN_DAYS,
-              source = aux == 0 and "greender" or (own == 0 and "auctionator" or "mixed") }
-  if not r.enough then return r end
-  local window, before = {}, {}
-  for _, p in ipairs(points) do
-    if p.day >= today - TREND_DAYS + 1 then window[#window + 1] = p end
-    if p.day >= last.day - LEVEL_DAYS and p.day < last.day then before[#before + 1] = p.min end
-  end
-  r.change = relativeChange(window)
-  if r.change then
-    local t = economy().trend
-    r.trend = r.change > t and "up" or (r.change < -t and "down" or "flat")
-  end
-  if #before >= MIN_DAYS then
-    r.median = median(before)
-    r.levelPct = last.min / r.median - 1
-    r.level = r.levelPct > LEVEL_BAND and "expensive" or (r.levelPct < -LEVEL_BAND and "cheap" or "normal")
-  end
-  return r
+  return summarize(id, points, today)
 end
 
 -- nil si el objeto no tiene ningún punto. Puntos ascendentes, como mucho 60.
@@ -909,7 +994,7 @@ function E.History(itemID)
   return hit or nil
 end
 
--- Lo justo para una fila de lista: { trend, level, levelPct, days } o nil.
+-- Lo justo para una fila de lista (los mismos campos que E.History, sin los puntos) o nil.
 function E.Trend(itemID)
   local id = toint(itemID)
   if not id then return nil end
@@ -917,7 +1002,10 @@ function E.Trend(itemID)
   local hit = cache.trend[id]
   if hit == nil then
     local h = (cache.history and cache.history[id]) or buildHistory(id)
-    hit = h and { trend = h.trend, level = h.level, levelPct = h.levelPct, days = h.days } or false
+    hit = h and { trend = h.trend, level = h.level, levelPct = h.levelPct, days = h.days, units = h.units,
+                  unitsMedian = h.unitsMedian, supply = h.supply, supplyPct = h.supplyPct,
+                  supplyTrend = h.supplyTrend, depth = h.depth, depthLow = h.depthLow, depthHigh = h.depthHigh,
+                  wall = h.wall, advice = h.advice } or false
     cache.trend[id] = hit
   end
   return hit or nil

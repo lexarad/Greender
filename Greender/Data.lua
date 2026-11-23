@@ -3,7 +3,7 @@
 local ADDON, ns = ...
 
 ns.DATA = {
-  generated = "2026-11-22",
+  generated = "2026-11-23",
   economy = {
     fee = 0.05,
     feeVerified = false,
@@ -12,6 +12,10 @@ ns.DATA = {
     baitFactor = 0.6,
     baitUnitsMax = 3,
     trendThreshold = 0.1,
+    supplyBand = 0.3,
+    supplyTrendThreshold = 0.2,
+    depthBand = 0.1,
+    depthWallLots = 10,
   },
   prefs = {
     levelRange = { -4, 3 },

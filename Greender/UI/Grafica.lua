@@ -44,7 +44,14 @@ function UI.LevelPhrase(level, pct)
   return string.format("un %s más %s de lo normal", UI.Pct(math.abs(pct)), word)
 end
 
--- «barato (−22 %) · bajando»: lo que aporta algo; nil si es normal y estable o no hay datos.
+-- Oferta (unidades a la venta frente a lo normal). Se lee como vendedor: mucha oferta es competencia.
+UI.SUPPLY = {
+  high = { label = "Mucha oferta", short = "mucha oferta", color = "amber" },
+  normal = { label = "Oferta normal", short = "oferta normal", color = "muted" },
+  low = { label = "Poca oferta", short = "poca oferta", color = "accent" },
+}
+
+-- «barato (−22 %) · bajando · mucha oferta»: lo que aporta algo; nil si todo es normal o no hay datos.
 function UI.TrendSummary(t)
   if type(t) ~= "table" then return nil end
   local parts = {}
@@ -58,8 +65,45 @@ function UI.TrendSummary(t)
   if tr and t.trend ~= "flat" then
     parts[#parts + 1] = UI.Paint(t.trend == "up" and "subiendo" or "bajando", tr.color)
   end
+  local su = t.supply ~= "normal" and UI.SUPPLY[t.supply]
+  if su then parts[#parts + 1] = UI.Paint(su.short, su.color) end
   if #parts == 0 then return nil end
   return table.concat(parts, UI.Paint(" · ", "faint"))
+end
+
+-- «606 a la venta · lo normal 410»; nil sin unidades.
+function UI.SupplyLine(t)
+  local units = type(t) == "table" and tonumber(t.units)
+  if not units then return nil end
+  local s = UI.Int(units) .. " a la venta"
+  if tonumber(t.unitsMedian) then s = s .. " · lo normal " .. UI.Int(t.unitsMedian) end
+  return s
+end
+
+-- «480 entre 32 p y 35 p»: lo que hay a menos de un 10 % del precio más bajo; nil sin escalera de precios.
+function UI.DepthLine(t)
+  local depth = type(t) == "table" and tonumber(t.depth)
+  if not depth or not tonumber(t.depthLow) then return nil end
+  if not tonumber(t.depthHigh) or t.depthHigh <= t.depthLow then
+    return string.format("%s a %s", UI.Int(depth), UI.Money(t.depthLow))
+  end
+  return string.format("%s entre %s y %s", UI.Int(depth), UI.Money(t.depthLow), UI.Money(t.depthHigh))
+end
+
+-- Oferta y profundidad en la descripción de una fila.
+function UI.AddSupplyLines(tooltip, t)
+  if not tooltip or type(t) ~= "table" then return false end
+  local line, depth = UI.SupplyLine(t), UI.DepthLine(t)
+  if not line and not depth then return false end
+  local su = UI.SUPPLY[t.supply]
+  if su and line then
+    local r, g, b = UI.Color(su.color)
+    tooltip:AddDoubleLine(su.label, line, r, g, b, 1, 1, 1)
+  elseif line then
+    tooltip:AddDoubleLine("A la venta", UI.Int(t.units), 0.8, 0.8, 0.8, 1, 1, 1)
+  end
+  if depth then tooltip:AddDoubleLine("Cerca del más bajo", depth, 0.8, 0.8, 0.8, 1, 1, 1) end
+  return true
 end
 
 -- Tendencia de una fila de lista: la que trae el motor o, si no, la de E.Trend.
@@ -72,14 +116,33 @@ function UI.RowTrend(row)
   return type(t) == "table" and t or nil
 end
 
--- Consejo de venta solo si la subasta es la mejor salida; nil cuando no aporta nada.
+-- Textos del consejo que junta precio y oferta (la regla está en pricing.market_advice y E.Advice).
+local ADVICE = {
+  sell_now = { "Vende ya", "accent", "Está caro y hay poca competencia: vende ya." },
+  sell = { "Vende", "accent", "Está caro: buen momento para vender." },
+  sell_soon = { "Vende", "accent", "Está caro, pero hay mucha oferta: vende pronto, antes de que baje." },
+  sell_quiet = { "Vende", "accent", "Hay poca competencia: buen momento para vender." },
+  sell_few = { "Vende pocos", "amber", "Hay mucha oferta: vende pocos cada vez o bajará el precio." },
+  wait_full = { "Espera", "amber", "Está barato y el mercado está lleno: espera a que se vacíe." },
+  wait = { "Espera", "amber", "Está barato: si no tienes prisa, espera a que vuelva a lo normal." },
+}
+
+-- Consejo de venta solo si la subasta es la mejor salida: palabra, color y frase; nil cuando no aporta nada.
 function UI.SellAdvice(t, channel)
   if channel ~= "subasta" or type(t) ~= "table" then return nil end
-  if t.level == "expensive" then return "Vende", "accent", "Está caro: buen momento para vender." end
-  if t.level == "cheap" and t.trend ~= "down" then
-    return "Espera", "amber", "Está barato: si no tienes prisa, espera a que vuelva a lo normal."
+  local code = t.advice
+  if code == nil then code = UI.E("Advice", t.level, t.trend, t.supply) end
+  -- Motor sin E.Advice (cargado a medias tras un /reload): solo el precio, como antes de la oferta.
+  if code == nil and not (ns.Engine and ns.Engine.Advice) then
+    if t.level == "expensive" then
+      code = "sell"
+    elseif t.level == "cheap" and t.trend ~= "down" then
+      code = "wait"
+    end
   end
-  return nil
+  local a = ADVICE[code]
+  if not a then return nil end
+  return a[1], a[2], a[3]
 end
 
 -- Flecha de tendencia ------------------------------------------------------------------------------
@@ -196,7 +259,9 @@ function UI.Chart(parent, w, h)
   f.xRight = UI.Text(f, { size = T.size.tiny, color = "muted", justify = "RIGHT", text = "hoy" })
   f.xRight:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -4)
 
-  f.segs, f.dots, f.hits = {}, {}, {}
+  f.segs, f.dots, f.hits, f.bars = {}, {}, {}, {}
+  f.barsLabel = UI.Text(f, { size = T.size.tiny, color = "faint", justify = "CENTER" })
+  f.barsLabel:SetPoint("TOP", plot, "BOTTOM", 0, -4)
 
   f.empty = CreateFrame("Frame", nil, f)
   f.empty:SetAllPoints()
@@ -211,6 +276,7 @@ function UI.Chart(parent, w, h)
     plot:SetShown(on)
     for i = 1, 2 do f.yLabels[i]:SetShown(on) end
     f.xLeft:SetShown(on); f.xRight:SetShown(on)
+    if not on then f.barsLabel:Hide() end
     f.empty:SetShown(not on)
   end
 
@@ -265,8 +331,13 @@ function UI.Chart(parent, w, h)
     if pad <= 0 then pad = max(1, top * 0.1) end
     top, bottom = top + pad, max(0, bottom - pad)
     local span = max(1, top - bottom)
+    local maxUnits = 0
+    for _, p in ipairs(points) do maxUnits = max(maxUnits, tonumber(p.units) or 0) end
+    -- Las unidades van en barras al pie, con su propia escala; el precio se dibuja por encima de ellas.
+    local barH = maxUnits > 0 and floor(plotH * 0.24) or 0
+    local base = floor(barH * 0.7)
     local function X(day) return (day - first) / range * plotW end
-    local function Y(v) return (v - bottom) / span * plotH end
+    local function Y(v) return base + (v - bottom) / span * (plotH - base) end
 
     -- Precio más alto y más bajo de la gráfica, con su raya.
     local marks = { hi, lo }
@@ -322,6 +393,29 @@ function UI.Chart(parent, w, h)
     self.today:SetPoint("BOTTOMRIGHT", plot, "BOTTOMRIGHT", 0, 0)
     self.today:SetWidth(min(slot, 18))
     self.xLeft:SetText(UI.DaysAgo(today - first))
+
+    local slotW = max(2, min(10, floor(slot * 0.55)))
+    local barN = 0
+    for i, p in ipairs(points) do
+      local u = tonumber(p.units)
+      if u and u > 0 and barH > 0 then
+        barN = barN + 1
+        local b = pool(self.bars, barN, function() return plot:CreateTexture(nil, "BACKGROUND", nil, 3) end)
+        b:ClearAllPoints()
+        b:SetPoint("BOTTOM", plot, "BOTTOMLEFT", X(p.day), 0)
+        b:SetSize(slotW, max(1, u / maxUnits * barH))
+        local r, g, bl = UI.Color("muted")
+        b:SetColorTexture(r, g, bl, i == n and 0.45 or 0.22)
+        b:Show()
+      end
+    end
+    hideFrom(self.bars, barN + 1)
+    if barN > 0 then
+      self.barsLabel:SetText("barras: a la venta, hasta " .. UI.Int(maxUnits))
+      self.barsLabel:Show()
+    else
+      self.barsLabel:Hide()
+    end
 
     -- Solo se unen días seguidos: un día sin escaneo queda como hueco, sin inventar el precio.
     local segN = 0

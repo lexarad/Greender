@@ -125,7 +125,8 @@ end
 
 -- Ficha completa con la gráfica -------------------------------------------------------------------
 
-local DETAIL = { headY = -28, tilesY = -84, tileH = 60, chartY = -152, chartH = 196, infoY = -356 }
+-- Las fichas tienen sitio para tres líneas: la letra del juego es más ancha que la del visor.
+local DETAIL = { headY = -28, tilesY = -84, tileH = 90, chartY = -182, chartH = 180, infoY = -370 }
 
 local function buildTile(parent, w)
   local t = UI.Card(parent)
@@ -135,7 +136,7 @@ local function buildTile(parent, w)
   t.word = UI.Text(t, { size = T.size.h1, font = "title" })
   t.word:SetPoint("TOPLEFT", T.pad, -12)
   t.word:SetWidth(w - 2 * T.pad - 24)
-  t.sub = UI.Text(t, { size = T.size.body, color = "muted" })
+  t.sub = UI.Text(t, { size = T.size.body, color = "muted", wrap = true, valign = "TOP" })
   t.sub:SetPoint("TOPLEFT", T.pad, -36)
   t.sub:SetWidth(w - 2 * T.pad)
   function t:Set(word, color, sub, trend)
@@ -180,6 +181,13 @@ local function buildDetail(p)
   d.name = UI.Text(d, { size = T.size.h1, font = "title" })
   d.name:SetPoint("TOPLEFT", 52, DETAIL.headY - 2)
   d.name:SetWidth(cw - 52 - 230)
+  -- Icono y nombre: descripción del objeto y los clics de objeto (buscar, enlazar, probador).
+  d.head = CreateFrame("Button", nil, d)
+  d.head:SetPoint("TOPLEFT", 0, DETAIL.headY)
+  d.head:SetSize(cw - 230, 40)
+  d.head:SetScript("OnEnter", function(self) if self.itemID then UI.ItemTooltip(self, self.itemID) end end)
+  d.head:SetScript("OnLeave", UI.HideTooltip)
+  if UI.EnableItemClicks then UI.EnableItemClicks(d.head, function(c) return c.itemID end) end
   d.sub = UI.Text(d, { size = T.size.small, color = "muted" })
   d.sub:SetPoint("TOPLEFT", 52, DETAIL.headY - 26)
   d.sub:SetWidth(cw - 52 - 230)
@@ -189,11 +197,13 @@ local function buildDetail(p)
   d.now:SetPoint("TOPRIGHT", 0, DETAIL.headY - 16)
   d.now:SetWidth(220)
 
-  local tileW = math.floor((cw - T.gap) / 2)
+  local tileW = math.floor((cw - 2 * T.gap) / 3)
   d.trendTile = buildTile(d, tileW)
   d.trendTile:SetPoint("TOPLEFT", 0, DETAIL.tilesY)
-  d.levelTile = buildTile(d, cw - tileW - T.gap)
-  d.levelTile:SetPoint("TOPRIGHT", 0, DETAIL.tilesY)
+  d.levelTile = buildTile(d, tileW)
+  d.levelTile:SetPoint("TOPLEFT", tileW + T.gap, DETAIL.tilesY)
+  d.supplyTile = buildTile(d, cw - 2 * (tileW + T.gap))
+  d.supplyTile:SetPoint("TOPRIGHT", 0, DETAIL.tilesY)
 
   local c = UI.Card(d)
   c:SetPoint("TOPLEFT", 0, DETAIL.chartY)
@@ -270,6 +280,44 @@ local function levelTile(tile, h, price)
   tile.tip = { "¿Barato o caro?", lines }
 end
 
+local function economyValue(key, default)
+  local eco = ns.DATA and ns.DATA.economy
+  return eco and tonumber(eco[key]) or default
+end
+
+local function supplyTile(tile, h, price)
+  tile.tip = nil
+  local depth = UI.DepthLine(h)
+  local su = h and UI.SUPPLY[h.supply]
+  -- Una idea por línea: la ficha es estrecha y la letra del juego, más ancha.
+  local lines = {}
+  if h and tonumber(h.units) then lines[#lines + 1] = UI.Int(h.units) .. " a la venta." end
+  if h and tonumber(h.unitsMedian) then lines[#lines + 1] = "Lo normal: " .. UI.Int(h.unitsMedian) .. "." end
+  if depth then lines[#lines + 1] = UI.Capitalize(depth) .. "." end
+  local tip = {}
+  if h and h.unitsMedian then
+    tip[#tip + 1] = "«Lo normal» es la cantidad del medio de los 14 días anteriores: " .. UI.Int(h.unitsMedian) .. "."
+  end
+  if depth then
+    tip[#tip + 1] = string.format("%s: lo que hay a menos de un %s del precio más bajo. Es tu competencia directa.",
+      UI.Capitalize(depth), UI.Pct(economyValue("depthBand", 0.10)))
+  end
+  local _, _, advice = UI.SellAdvice(h, price and price.channel)
+  if advice then tip[#tip + 1] = advice end
+  tip[#tip + 1] = UI.Paint(string.format("Mucha o poca: regla de Greender, un %s más o menos que lo normal.",
+    UI.Pct(economyValue("supplyBand", 0.30))), "faint")
+  tile.tip = { "¿Hay mucha oferta?", tip }
+  if su then return tile:Set(su.label, su.color, table.concat(lines, "\n")) end
+  if not h or not h.enough then
+    lines[#lines + 1] = missingDays(h)
+  elseif not h.units then
+    lines[#lines + 1] = "Hoy no hay cantidades guardadas."
+  else
+    lines[#lines + 1] = "Faltan cantidades de los últimos 14 días."
+  end
+  tile:Set("¿Cuánta oferta?", "muted", table.concat(lines, "\n"))
+end
+
 local function showDetail(p, id, fallback)
   local d = p.detail
   local price = UI.E("Price", id)
@@ -277,6 +325,7 @@ local function showDetail(p, id, fallback)
   if type(price) ~= "table" then price = nil end
   if type(h) ~= "table" then h = nil end
   d:Show()
+  d.head.itemID = id
   d.icon:SetTexture(UI.ItemIcon(id))
   d.name:SetText(UI.ItemName(id, (price and price.name) or (fallback and fallback.name)))
   d.name:SetTextColor(UI.QualityColor((price and price.quality) or (fallback and fallback.quality)))
@@ -294,6 +343,7 @@ local function showDetail(p, id, fallback)
 
   trendTile(d.trendTile, h)
   levelTile(d.levelTile, h, price)
+  supplyTile(d.supplyTile, h, price)
   d.chartCard.chart:SetHistory(h)
   d.chartCard.source:SetShown((h and h.enough and (h.source == "auctionator" or h.source == "mixed")) and true or false)
 
@@ -446,15 +496,9 @@ local function build(p)
       end },
     },
     isSelected = function(r) return r.id == state.selected end,
+    itemOf = function(r) return r.id end,
     onClick = function(r) openDetail(p, r) end,
-    onEnter = function(row, r)
-      UI.ItemTooltip(row, r.id)
-      if GameTooltip then
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Clic: ver la gráfica de precios", 0.31, 0.765, 0.435)
-        GameTooltip:Show()
-      end
-    end,
+    onEnter = function(row, r) UI.ItemTooltip(row, r.id) end,
   })
   p.results:SetPoint("TOPLEFT", 0, y - 26 - 32 - T.gap)
   p.results:SetPoint("BOTTOMLEFT", 0, 0)

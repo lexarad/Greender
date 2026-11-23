@@ -169,6 +169,33 @@ local function alertText(z)
   return #parts > 0 and table.concat(parts, "\n") or nil
 end
 
+-- Aviso de oferta del botín que más aporta y se vende en la subasta: con mucha oferta o mucho cerca del precio
+-- más bajo, vender bastante hará bajar el precio. nil si no pasa.
+local function supplyWarning(z)
+  local top
+  for _, r in ipairs(z.drops or {}) do
+    if r.id and (tonumber(r.contribution) or 0) > 0
+      and (not top or (tonumber(r.contribution) or 0) > (tonumber(top.contribution) or 0)) then
+      top = r
+    end
+  end
+  if not top or top.channel ~= "subasta" then return nil end
+  local t = UI.RowTrend(top)
+  if not t then return nil end
+  local name = UI.ItemName(top.id, top.name)
+  if t.supply == "high" and tonumber(t.units) and tonumber(t.unitsMedian) then
+    return string.format("Hay %s %s a la venta, más de lo normal (%s): si vendes muchos, bajará el precio.",
+      UI.Int(t.units), name, UI.Int(t.unitsMedian))
+  end
+  if t.wall and tonumber(t.depth) and tonumber(t.depthLow) then
+    local range = (tonumber(t.depthHigh) and t.depthHigh > t.depthLow)
+      and ("entre " .. UI.Money(t.depthLow) .. " y " .. UI.Money(t.depthHigh)) or ("a " .. UI.Money(t.depthLow))
+    return string.format("Hay %s %s %s, cerca del más bajo: si vendes muchos, bajará el precio.",
+      UI.Int(t.depth), name, range)
+  end
+  return nil
+end
+
 local function spawnText(z)
   if type(z.spawnPoints) ~= "number" or z.spawnPoints < 0 then return nil end
   return string.format("%s bichos en la zona (Questie)", UI.Int(z.spawnPoints))
@@ -233,6 +260,7 @@ local function buildDetail(p)
   d.map = UI.Button(d, "Marcar en el mapa", "primary", 168, 30)
   d.coords = UI.Text(d, { size = T.size.small, color = "muted" })
   d.risk = UI.Notice(d, UI.ContentWidth())
+  d.supply = UI.Notice(d, UI.ContentWidth())
 
   d.list = UI.List(d, {
     rowH = T.row.h,
@@ -250,17 +278,21 @@ local function buildDetail(p)
       { title = "Aporta por muerte", width = 110, kind = "bar", get = function(r) return r.share, r.contribution end },
       { title = "Salida", width = 72, kind = "badge", get = function(r) return r.channel end },
     },
+    itemOf = function(r) return r.id end,
     onEnter = function(row, r)
       if r.id then
         UI.ItemTooltip(row, r.id)
       else
         UI.TextTooltip(row, dropName(r), {})
       end
-      if GameTooltip and r.provenance then
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("De dónde sale: " .. r.provenance, 0.31, 0.765, 0.435, true)
-        GameTooltip:Show()
-      end
+      if not GameTooltip then return end
+      local t = r.id and r.channel == "subasta" and UI.RowTrend(r) or nil
+      local hasSupply = t and (UI.SupplyLine(t) or UI.DepthLine(t))
+      if not (hasSupply or r.provenance) then return end
+      GameTooltip:AddLine(" ")
+      if hasSupply then UI.AddSupplyLines(GameTooltip, t) end
+      if r.provenance then GameTooltip:AddLine("De dónde sale: " .. r.provenance, 0.31, 0.765, 0.435, true) end
+      GameTooltip:Show()
     end,
   })
 
@@ -335,6 +367,17 @@ local function showDetail(p, z)
     d.risk:Show()
   else
     d.risk:Hide()
+  end
+
+  d.supply:ClearAllPoints()
+  local supply = supplyWarning(z)
+  if supply then
+    d.supply:SetPoint("TOPLEFT", 0, y)
+    d.supply:SetPoint("TOPRIGHT", 0, y)
+    y = y - d.supply:Set(supply, "amber") - 12
+    d.supply:Show()
+  else
+    d.supply:Hide()
   end
 
   d.foot:SetText(sourcesLine(z))

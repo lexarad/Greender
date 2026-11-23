@@ -69,20 +69,24 @@ local function build(p)
     rowH = T.row.h,
     columns = {
       { title = "Objeto", width = 232, kind = "item", get = function(r) return r.id, r.name, r.quality, r.count end },
-      { title = "Dónde", width = 60, kind = "text", get = function(r) return r.where == "banco" and "Banco" or "Bolsas", "muted" end },
-      { title = "Qué hacer", width = 104, kind = "badge", get = rowMark },
+      { title = "Dónde", width = 44, kind = "text", get = function(r) return r.where == "banco" and "Banco" or "Bolsas", "muted" end },
+      -- Ancho para «Subasta  Vende pocos» con la letra del juego, más ancha que la del visor.
+      { title = "Qué hacer", width = 124, kind = "badge", get = rowMark },
       { title = "Cada uno", width = 96, align = "RIGHT", kind = "money", get = function(r) return r.unit end },
-      { title = "Total", width = 104, align = "RIGHT", kind = "money", get = function(r) return r.total end },
+      { title = "Total", width = 100, align = "RIGHT", kind = "money", get = function(r) return r.total end },
     },
+    itemOf = function(r) return r.id end,
     onEnter = function(row, r)
       UI.ItemTooltip(row, r.id)
-      local _, _, advice = UI.SellAdvice(UI.RowTrend(r), r.channel)
-      if GameTooltip and (advice or r.channel == "subasta") then
-        GameTooltip:AddLine(" ")
-        if advice then GameTooltip:AddLine(advice, 1, 1, 1, true) end
-        GameTooltip:AddLine("Clic: ver la gráfica de precios", 0.31, 0.765, 0.435)
-        GameTooltip:Show()
-      end
+      if not GameTooltip then return end
+      local t = r.channel == "subasta" and UI.RowTrend(r) or nil
+      local _, _, advice = UI.SellAdvice(t, r.channel)
+      local hasSupply = t and (UI.SupplyLine(t) or UI.DepthLine(t))
+      if not (advice or hasSupply) then return end
+      GameTooltip:AddLine(" ")
+      if advice then GameTooltip:AddLine(advice, 1, 1, 1, true) end
+      if hasSupply then UI.AddSupplyLines(GameTooltip, t) end
+      GameTooltip:Show()
     end,
     onClick = function(r) if r.id and r.channel == "subasta" then UI.Show("subasta", { item = r.id }) end end,
   })

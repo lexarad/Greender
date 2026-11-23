@@ -1,0 +1,5 @@
+<Bindings>
+  <Binding name="GREENDER_TOGGLE" header="GREENDER" category="Greender">
+    Greender_ToggleWindow()
+  </Binding>
+</Bindings>

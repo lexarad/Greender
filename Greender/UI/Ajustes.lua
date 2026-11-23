@@ -3,8 +3,15 @@ local UI = ns.UI
 local T = UI.T
 
 local COL_GAP = T.pad
-local ROW_H = 54
+local ROW_H = 48
 local DETAIL_LINES = 18
+local KEY_W = 92
+local SHORTCUTS = {
+  { "Clic derecho", "buscar el objeto en la subasta" },
+  { "Mayús+clic", "enlazar el objeto en el chat" },
+  -- El menú de teclas se nombra con la cadena del propio cliente para que coincida con lo que ve el jugador.
+  { "Tecla propia", function() return (ns.SafeStr(KEY_BINDINGS) or "Atajos de teclado") .. " > Greender" end },
+}
 
 local state = { details = false, report = nil }
 
@@ -184,6 +191,21 @@ local function build(p)
   end)
   save.button:SetPoint("BOTTOMLEFT", 12, 10)
   p.save = save
+
+  local keys = UI.Card(left)
+  keys:SetPoint("TOPLEFT", save, "BOTTOMLEFT", 0, -T.gap)
+  keys:SetPoint("TOPRIGHT", save, "BOTTOMRIGHT", 0, -T.gap)
+  keys:SetHeight(76)
+  keys._bg:SetColorTexture(UI.Color("panel2"))
+  local ky = -10
+  for _, k in ipairs(SHORTCUTS) do
+    local key = UI.Text(keys, { size = T.size.small, text = k[1] })
+    key:SetPoint("TOPLEFT", 12, ky)
+    local what = UI.Text(keys, { size = T.size.small, color = "muted", text = type(k[2]) == "function" and k[2]() or k[2] })
+    what:SetPoint("TOPLEFT", 12 + KEY_W, ky)
+    ky = ky - 19
+  end
+  p.keys = keys
 
   p.guide = UI.Link(left, "Mostrar la guía otra vez", function()
     local g = UI.DB().guide
