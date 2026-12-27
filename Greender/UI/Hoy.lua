@@ -607,7 +607,7 @@ local function refresh(p, arg)
 end
 
 UI.Register("hoy", {
-  title = "Hoy", icon = T.icon.hoy, order = 1,
+  title = "Farmear", icon = T.icon.hoy, order = 1,
   Build = function(p)
     p.overview = buildOverview(p)
     p.detail = buildDetail(p)

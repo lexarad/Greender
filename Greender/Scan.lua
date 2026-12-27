@@ -162,7 +162,7 @@ local function finishScan(s, extra)
     if extra then
       extra(s)
     else
-      ns.Print("escaneo terminado: %d objetos. Abre Greender para ver qué farmear.", s.itemCount)
+      ns.Print("escaneo terminado: %d objetos. Abre Greender para ver cómo ganar.", s.itemCount)
       ns.Notify("scan-finished", s)
     end
   end
@@ -330,6 +330,8 @@ local function whenThrottleReady(where, fn)
   end)
 end
 
+ns.WhenThrottleReady = whenThrottleReady
+
 local function addBrowseResults(s, results)
   for _, r in ipairs(results or {}) do
     local key = r.itemKey
@@ -478,7 +480,7 @@ function ns.StartDeep(scan)
     if current == op then current = nil end
     ns.Log("deep done %d/%d", got, #list)
     status(string.format("Hecho: precios exactos de %s de %s objetos.", int(got), int(#list)), 1)
-    ns.Print("escaneo terminado. Abre Greender para ver qué farmear.")
+    ns.Print("escaneo terminado. Abre Greender para ver cómo ganar.")
     if ns.History then ns.Try("History.Record", ns.History.Record, scan, priced, time()) end
     if ns.Engine and ns.Engine.Invalidate then ns.Try("Engine.Invalidate", ns.Engine.Invalidate) end
     ns.Notify("scan-finished", scan)

@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: Greender
-## Notes: Te dice qué farmear, qué vender y dónde. Solo lee la subasta: nunca compra, puja ni publica.
+## Notes: Te dice cómo ganar más oro: qué farmear, vender, revender, fabricar y desencantar. Publica lo que marcas y compra verdes para desencantar con un clic tuyo por operación; nunca puja sin compra directa ni cancela.
 ## Author: lemuaq
-## Version: 0.5.0
+## Version: 0.8.0
 ## X-Curse-Project-ID: 1823644
 ## IconTexture: Interface\AddOns\Greender\Media\logo
 ## AddonCompartmentFunc: Greender_OnAddonCompartmentClick
@@ -17,16 +17,23 @@ Watchlist.lua
 Data.lua
 Scan.lua
 History.lua
+Merchant.lua
+Ledger.lua
 Session.lua
+Sell.lua
 Disenchant.lua
 Engine.lua
+Plan.lua
 UI\Theme.lua
 UI\Widgets.lua
 UI\Grafica.lua
 UI\Window.lua
+UI\Ganar.lua
 UI\Hoy.lua
 UI\Bolsas.lua
+UI\Vender.lua
 UI\Subasta.lua
+UI\Suaper.lua
 UI\Sesion.lua
 UI\Guia.lua
 UI\Ajustes.lua

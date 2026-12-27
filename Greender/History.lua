@@ -19,6 +19,10 @@ H.AUCTIONATOR_DAY0 = 18262
 
 local DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
 local POINT = "^([0-9a-z]+),([0-9a-z]*),?([0-9a-z]*)$"
+-- Tope del formato: 2^31 - 1 («zik0zj», 6 cifras). Más allá, cada Lua lee la cadena distinto (el juego guardó
+-- 99 999 999 999 c, el precio máximo de la subasta, como 4 294 967 295; fengari, con enteros de 32 bits, lo lee
+-- como -1). Un mínimo así no es un precio de mercado: no se guarda, y una cadena que lo traiga está dañada.
+H.MAX_VALUE = 2147483647
 
 -- Fechas ------------------------------------------------------------------------------------------
 
@@ -92,6 +96,14 @@ local function point(min, units, gap)
   return s
 end
 
+-- Número en base 36 dentro del tope del formato, o nil.
+local function num(str)
+  if #str > 6 then return nil end
+  local n = tonumber(str, 36)
+  if not n or n < 0 or n > H.MAX_VALUE then return nil end
+  return n
+end
+
 -- Regla del día: el mínimo más bajo y las unidades más altas (igual que pricing.combine_daily).
 local function mergeDay(oldMin, oldUnits, min, units)
   local m = (oldMin and oldMin < min) and oldMin or min
@@ -109,10 +121,12 @@ function H.Decode(str)
   local newest = {}
   for p in body:gmatch("[^;]+") do
     local m, u, g = p:match(POINT)
-    local min = m and tonumber(m, 36)
+    local min = m and num(m)
     if not min or min <= 0 then return nil end
-    newest[#newest + 1] = { day = day, min = min, units = u ~= "" and tonumber(u, 36) or nil }
-    local gap = g ~= "" and tonumber(g, 36) or 1
+    local un = u ~= "" and num(u) or nil
+    if u ~= "" and not un then return nil end
+    newest[#newest + 1] = { day = day, min = min, units = un }
+    local gap = g == "" and 1 or num(g)
     if not gap or gap < 1 then return nil end
     day = day - gap
   end
@@ -139,19 +153,22 @@ end
 -- cadena, sin decodificarla entera (se valida solo el primer punto; el resto lo revisa H.Compact al cargar).
 -- Segundo resultado: true si la cadena anterior no era válida y se ha descartado.
 function H.Put(str, day, min, units)
+  if not min or min < 1 or min > H.MAX_VALUE then return str, false end
+  if units and units > H.MAX_VALUE then units = nil end
   if type(str) == "string" then
     local head, first, rest = str:match("^([0-9a-z]+)|([^;]+)(.*)$")
     local last = head and tonumber(head, 36)
     local m, u, g
     if first then m, u, g = first:match(POINT) end
-    local oldMin = m and tonumber(m, 36)
-    local gap = g and (g == "" and 1 or tonumber(g, 36))
-    if last and oldMin and oldMin > 0 and gap and gap >= 1 then
+    local oldMin = m and num(m)
+    local oldUnits = u and u ~= "" and num(u) or nil
+    local gap = g and (g == "" and 1 or num(g))
+    if last and oldMin and oldMin > 0 and gap and gap >= 1 and (u == "" or oldUnits) then
       if day > last then
         return b36(day) .. "|" .. point(min, units, day - last) .. ";" .. first .. rest, false
       end
       if day == last then
-        local mm, uu = mergeDay(oldMin, u ~= "" and tonumber(u, 36) or nil, min, units)
+        local mm, uu = mergeDay(oldMin, oldUnits, min, units)
         return head .. "|" .. point(mm, uu, gap) .. rest, false
       end
     end
@@ -260,7 +277,8 @@ function H.Record(scan, keys, t)
       broken = min
       return
     end
-    if not min or min < 1 then return end
+    -- Por encima del tope es el precio máximo de la subasta (un «no se vende»), no un mínimo de mercado.
+    if not min or min < 1 or min > H.MAX_VALUE then return end
     local k = tostring(id)
     local s, corrupt = H.Put(items[k], day, floor(min), units(entry.units))
     items[k] = s

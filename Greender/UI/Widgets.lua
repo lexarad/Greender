@@ -144,13 +144,14 @@ function UI.Money(copper, size)
   return sign .. table.concat(parts, " ")
 end
 
--- Dinero en un texto de ancho fijo: si no cabe se redondea a plata y luego a oro, nunca se corta.
-function UI.SetMoney(fs, copper, size)
+-- Dinero en un texto de ancho fijo: si no cabe se redondea a plata y luego a oro, nunca se corta. `prefix` va
+-- delante («≈ » en un precio estimado).
+function UI.SetMoney(fs, copper, size, prefix)
   copper = tonumber(copper)
   if not copper then return fs:SetText(UI.Paint("—", "faint")) end
   local maxW = fs:GetWidth() or 0
   for _, unit in ipairs({ 1, 100, 10000 }) do
-    fs:SetText(UI.Money(math.floor(copper / unit + 0.5) * unit, size))
+    fs:SetText((prefix or "") .. UI.Money(math.floor(copper / unit + 0.5) * unit, size))
     if maxW <= 0 or (fs:GetStringWidth() or 0) <= maxW then return end
   end
 end
@@ -196,7 +197,7 @@ function UI.ItemTooltip(owner, id)
 end
 
 -- Clics sobre objetos ---------------------------------------------------------
--- Todo nace de un clic del jugador: rellena el buscador y lo lanza, nunca compra, puja ni publica.
+-- Todo nace de un clic del jugador: rellena el buscador y lo lanza; no compra, puja ni publica.
 
 local function modified(action, key)
   if IsModifiedClick then
@@ -941,8 +942,9 @@ end
 --
 -- cfg.columns = { { title, width, align = "LEFT"|"RIGHT"|"CENTER", kind, get = function(row) } }
 -- kinds: text (get -> texto, color), two (get -> principal, secundario), item (get -> id, nombre,
--- calidad, cantidad), money (get -> cobre), dots (get -> nivel), bar (get -> 0..1, cobre),
--- badge (get -> salida), trend (get -> texto, color, tendencia: flecha y texto corto; nada si no hay).
+-- calidad, cantidad y, si la columna lleva sub = true, línea de debajo), money (get -> cobre, color, prefijo),
+-- dots (get -> nivel), bar (get -> 0..1, cobre),
+-- check (get -> marcado), badge (get -> salida), trend (get -> texto, color, tendencia: flecha y texto corto; nada si no hay).
 
 local function makeCell(row, col, x, h)
   local cell = { kind = col.kind or "text" }
@@ -955,8 +957,16 @@ local function makeCell(row, col, x, h)
     cell.icon:SetPoint("LEFT", x, 0)
     cell.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     cell.text = UI.Text(row, {})
-    cell.text:SetPoint("LEFT", cell.icon, "RIGHT", 8, 0)
     cell.text:SetWidth(w - s - 10)
+    if col.sub then
+      -- Segunda línea bajo el nombre (quién lo fabrica…): el nombre conserva todo el ancho de la columna.
+      cell.text:SetPoint("BOTTOMLEFT", cell.icon, "RIGHT", 8, 1)
+      cell.sub = UI.Text(row, { size = T.size.small, color = "muted" })
+      cell.sub:SetPoint("TOPLEFT", cell.icon, "RIGHT", 8, -2)
+      cell.sub:SetWidth(w - s - 10)
+    else
+      cell.text:SetPoint("LEFT", cell.icon, "RIGHT", 8, 0)
+    end
   elseif cell.kind == "two" then
     cell.text = UI.Text(row, {})
     cell.text:SetPoint("TOPLEFT", x, -5)
@@ -972,6 +982,15 @@ local function makeCell(row, col, x, h)
     else
       cell.dots:SetPoint("LEFT", x, 0)
     end
+  elseif cell.kind == "check" then
+    cell.box = UI.Frame(row, "panel2", "borderStrong")
+    cell.box:SetSize(w, w)
+    cell.box:SetPoint("LEFT", x, 0)
+    cell.tick = cell.box:CreateTexture(nil, "OVERLAY")
+    cell.tick:SetTexture(T.tex.check)
+    cell.tick:SetVertexColor(UI.Color("accent"))
+    cell.tick:SetSize(w + 6, w + 6)
+    cell.tick:SetPoint("CENTER", 1, 0)
   elseif cell.kind == "bar" then
     cell.bar = UI.Bar(row, 6)
     cell.bar:SetPoint("LEFT", x, 0)
@@ -1004,7 +1023,7 @@ local function makeCell(row, col, x, h)
 end
 
 local function fillCell(cell, col, data)
-  local a, b, c, d = col.get(data)
+  local a, b, c, d, e = col.get(data)
   local kind = cell.kind
   if kind == "item" then
     cell.icon:SetTexture(UI.ItemIcon(a))
@@ -1012,6 +1031,7 @@ local function fillCell(cell, col, data)
     if d and d > 1 then name = name .. UI.Paint(" ×" .. UI.Int(d), "muted") end
     cell.text:SetText(name)
     cell.text:SetTextColor(UI.QualityColor(c))
+    if cell.sub then cell.sub:SetText(e or "") end
   elseif kind == "two" then
     cell.text:SetText(a or "")
     cell.sub:SetText(b or "")
@@ -1029,9 +1049,14 @@ local function fillCell(cell, col, data)
       if cell.tag then cell.tag:Hide() end
     end
   elseif kind == "money" then
-    cell.text:SetText(a and UI.Money(a) or UI.Paint("—", "faint"))
+    -- get -> cobre, color, prefijo; si no cabe se redondea (UI.SetMoney) en vez de cortarse.
+    UI.SetMoney(cell.text, a, nil, c)
+    UI.SetTextColor(cell.text, b or col.color or "text")
   elseif kind == "dots" then
     cell.dots:SetLevel(a)
+  elseif kind == "check" then
+    cell.tick:SetShown(a and true or false)
+    UI.SetBorderColor(cell.box, a and "accent" or "borderStrong")
   elseif kind == "bar" then
     cell.bar:SetValue(a)
     cell.text:SetText(b and UI.Money(b) or "")

@@ -75,9 +75,13 @@ local T = {
 
   -- Solo iconos que ya usa algún addon instalado en Forever (Leatrix Plus, Details, QuestieTrace, Attune).
   icon = {
+    ganar = "Interface\\Icons\\INV_Misc_Coin_01",
     hoy = "Interface\\Icons\\INV_Misc_Map_01",
     bolsas = "Interface\\Icons\\INV_Misc_Bag_07",
+    vender = "Interface\\Icons\\INV_Misc_Note_02",
     subasta = "Interface\\Icons\\INV_Ore_Gold_01",
+    suaper = "Interface\\Icons\\INV_Crate_01",
+    fabricar = "Interface\\Icons\\Trade_Tailoring",
     sesion = "Interface\\Icons\\INV_Misc_PocketWatch_01",
     guia = "Interface\\Icons\\INV_Misc_Book_09",
     ajustes = "Interface\\Icons\\INV_Misc_Gear_01",

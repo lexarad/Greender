@@ -93,13 +93,13 @@ function UI.ScanState()
   wait = ns.ReplicateWait and ns.ReplicateWait() or 0
   if not api then
     return { label = "Escaneo rápido", active = true, quick = true,
-      caption = "Este cliente solo permite el escaneo rápido. Tarda un minuto y no compra nada." }
+      caption = "Este cliente solo permite el escaneo rápido. Tarda un minuto y solo lee." }
   end
   if wait > 0 then
     return { label = "Escaneo rápido", active = true, quick = true,
-      caption = string.format("El completo estará en %d min. No compra nada.", math.ceil(wait / 60)) }
+      caption = string.format("El completo estará en %d min. Solo lee precios.", math.ceil(wait / 60)) }
   end
-  return { label = "Escanear", active = true, caption = "Mira todos los precios. Tarda un minuto. No compra nada." }
+  return { label = "Escanear", active = true, caption = "Mira todos los precios. Tarda un minuto. Solo lee." }
 end
 
 function UI.Main()
@@ -140,6 +140,30 @@ local function restorePosition()
   else
     main:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
   end
+end
+
+-- Abierta desde la subasta: si la ventana la tapa y a su derecha cabe entera, se pone ahí. No se guarda:
+-- la posición guardada sigue siendo la que el jugador eligió arrastrando.
+function UI.PlaceBeside(target)
+  if not (main and main:IsShown() and target and target.IsShown and target:IsShown()) then return false end
+  local ms, ts, us = main:GetEffectiveScale(), target:GetEffectiveScale(), UIParent:GetEffectiveScale()
+  local tl, tr, tt, tb = target:GetLeft(), target:GetRight(), target:GetTop(), target:GetBottom()
+  local ml, mr, mt, mb = main:GetLeft(), main:GetRight(), main:GetTop(), main:GetBottom()
+  local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+  if not (tl and tr and tt and tb and ml and mr and mt and mb and sw and sh) then return false end
+  -- Todo a píxeles de pantalla
+  tl, tr, tt, tb = tl * ts, tr * ts, tt * ts, tb * ts
+  ml, mr, mt, mb = ml * ms, mr * ms, mt * ms, mb * ms
+  sw, sh = sw * us, sh * us
+  local covers = ml < tr and mr > tl and mb < tt and mt > tb
+  if not covers then return false end
+  local w, h = mr - ml, mt - mb
+  local x = tr + 8
+  if x + w > sw then return false end
+  local y = math.max(h, math.min(tt, sh))
+  main:ClearAllPoints()
+  main:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / ms, y / ms)
+  return true
 end
 
 function UI.ApplyScale()
@@ -256,6 +280,7 @@ local function build()
   end)
   main:SetScript("OnHide", function()
     UI.ClosePopup()
+    if ns.Buy and ns.Buy.SetActive then ns.Buy.SetActive(false) end
     sound("IG_MAINMENU_CLOSE")
     if UI.SyncPanel then ns.Try("ui-panel-sync", UI.SyncPanel) end
   end)
@@ -459,8 +484,8 @@ function UI.Show(id, arg)
   if not main then build() end
   UI.DB()
   if ns.NeedsRestart and ns.NeedsRestart() then return showRestart() end
-  id = id or UI.DB().tab or "hoy"
-  local def = UI.sections[id] or UI.sections.hoy
+  id = id or UI.DB().tab or "ganar"
+  local def = UI.sections[id] or UI.sections.ganar
   id = def.id
   if not main:IsShown() then
     main:Show()
@@ -470,6 +495,7 @@ function UI.Show(id, arg)
     if otherId ~= id and other.page then other.page:Hide() end
   end
   current = id
+  if id ~= "ganar" and ns.Buy and ns.Buy.SetActive then ns.Buy.SetActive(false) end
   UI.DB().tab = id
   UI.ClosePopup()
   main.title:SetText(def.title)

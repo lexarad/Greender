@@ -85,7 +85,7 @@ end
 
 local function bagIDs()
   local ids = {}
-  local last = NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4
+  local last = NUM_TOTAL_EQUIPPED_BAG_SLOTS or (Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag) or NUM_BAG_SLOTS or 4
   for bag = 0, last do ids[#ids + 1] = bag end
   return ids
 end
@@ -247,6 +247,8 @@ local function storeRecipes(reader, eventName)
   GreenderDB.diag.recipes[profName] = { api = api, count = #list, event = eventName, time = time() }
   ns.Log("recipes %s api=%s n=%d", profName, api, #list)
   ns.Print("recetas de %s guardadas (%d).", profName, #list)
+  if ns.Engine and ns.Engine.Invalidate then ns.Try("Engine.Invalidate", ns.Engine.Invalidate, "craft") end
+  ns.Notify("recipes")
   return true
 end
 

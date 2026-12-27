@@ -1,6 +1,6 @@
 local ADDON, ns = ...
 
-ns.VERSION = "0.5.0"
+ns.VERSION = "0.8.0"
 ns.DB_VERSION = 1
 ns.MAX_ERRORS = 50
 ns.MAX_LOG = 200
@@ -216,12 +216,14 @@ local function initDB()
   db.sessions = db.sessions or {}
   db.disenchants = db.disenchants or {}
   db.diag = db.diag or {}
+  db.merchants = type(db.merchants) == "table" and db.merchants or {}
 end
 
 -- Actualizar con el juego abierto y hacer /reload recarga los archivos que el cliente ya conocía,
 -- con el código nuevo, pero no lee el .toc nuevo: los archivos añadidos no cargan. Cada versión
 -- apunta aquí lo que trae en archivos nuevos (ruta dentro de ns).
-ns.REQUIRED_MODULES = { "History", "UI.Chart", "UI.TooltipLine" }
+ns.REQUIRED_MODULES = { "History", "UI.Chart", "UI.TooltipLine", "Merchant", "UI.Suaper", "Ledger",
+  "Plan", "UI.Ways", "Sell", "UI.Vender" }
 
 local function resolve(path)
   local node = ns
@@ -319,7 +321,8 @@ local ALIASES = {
   scan = "escanear", ["sesión"] = "sesion", session = "sesion", help = "ayuda", status = "estado",
   errors = "errores", me = "yo", ["rápido"] = "rapido", ["guía"] = "guia", pasos = "guia",
   options = "ajustes", opciones = "ajustes", config = "ajustes", price = "precio", bags = "bolsas",
-  today = "hoy", subastas = "subasta", ah = "subasta",
+  today = "hoy", farmear = "hoy", oro = "ganar", plan = "ganar", subastas = "subasta", ah = "subasta",
+  venta = "vender", publicar = "vender", sell = "vender", verdes = "desencantar", desencantado = "materiales",
 }
 
 SLASH_GREENDER1 = "/greender"

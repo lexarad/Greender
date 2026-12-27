@@ -207,7 +207,7 @@ local function refresh(p)
     p.list:Hide()
     p.histTitle:Hide()
     p.empty:Set({ icon = T.icon.sesion, title = "Aún no hay sesiones guardadas",
-      text = "Ve a la zona que te dice Hoy y mata bichos. Greender cuenta solo lo que ganas.",
+      text = "Ve a la zona que te dice Farmear y mata bichos. Greender cuenta solo lo que ganas.",
       button = "Ver adónde ir", onClick = function() UI.Show("hoy") end })
   else
     p.empty:Hide()

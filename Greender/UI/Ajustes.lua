@@ -132,7 +132,7 @@ local function build(p)
   p.left = left
 
   local y = -T.gap
-  local r = settingRow(left, y, w, "Personaje principal", "Hoy calcula para su nivel.")
+  local r = settingRow(left, y, w, "Personaje principal", "Greender calcula para su nivel.")
   r.drop = UI.Dropdown(r, 140, function(key)
     UI.E("SetMain", key)
     UI.Invalidate()

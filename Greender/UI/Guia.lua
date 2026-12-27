@@ -14,10 +14,10 @@ local STEPS = {
   { text = "Ve a la casa de subastas y habla con el subastador.",
     hint = function(st) return not st.ahOpen and "Los subastadores están en las capitales." or nil end,
     done = function(st, seen) return seen.ah or st.hasScan end },
-  { text = "Pulsa el botón verde Escanear. Greender mira los precios. Tarda un minuto. No compra nada.",
+  { text = "Pulsa el botón verde Escanear. Greender mira los precios. Tarda un minuto. El escaneo solo lee.",
     done = function(st) return st.hasScan end, button = "Ir a Subasta", go = "subasta" },
-  { text = "Abre Greender (escribe /gr o pulsa el botón del minimapa) y mira Hoy: te dice dónde ir.",
-    done = function(st, seen) return st.hasScan and seen.hoy end, button = "Ver Hoy", go = "hoy" },
+  { text = "Abre Greender (escribe /gr o pulsa el botón del minimapa) y mira Farmear: te dice dónde ir.",
+    done = function(st, seen) return st.hasScan and seen.hoy end, button = "Ver Farmear", go = "hoy" },
   { text = "Ve allí y mata bichos. Greender cuenta solo lo que ganas.",
     done = function(st) return hasSessions(st) end, button = "Ver la sesión", go = "sesion" },
   { text = "Al volver, mira Bolsas: qué vender y dónde.",
@@ -79,9 +79,9 @@ local function build(p)
   finish.title = UI.Text(finish, { size = T.size.h2, font = "title", text = "Ya sabes usar Greender" })
   finish.title:SetPoint("TOPLEFT", T.pad, -T.pad)
   finish.text = UI.Text(finish, { size = T.size.small, color = "muted",
-    text = "Cada día: escanea en la subasta, mira Hoy y sal a farmear." })
+    text = "Cada día: escanea en la subasta y mira Ganar." })
   finish.text:SetPoint("TOPLEFT", finish.title, "BOTTOMLEFT", 0, -6)
-  finish.button = UI.Button(finish, "Ver Hoy", "primary", 140, 32, function() UI.Show("hoy") end)
+  finish.button = UI.Button(finish, "Ver cómo ganar", "primary", 140, 32, function() UI.Show("ganar") end)
   finish.button:SetPoint("RIGHT", -T.pad, 0)
   p.finish = finish
 

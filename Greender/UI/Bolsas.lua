@@ -40,6 +40,9 @@ local function build(p)
   top.when = UI.Text(top, { size = T.size.small, color = "muted" })
   top.when:SetPoint("BOTTOMLEFT", T.pad, T.pad - 2)
 
+  top.sell = UI.Link(top, "Poner a la venta ›", function() UI.Show("vender") end)
+  top.sell:SetPoint("BOTTOMRIGHT", -T.pad, T.pad - 6)
+
   top.charLabel = UI.Text(top, { size = T.size.small, color = "muted", text = "Personaje", justify = "RIGHT" })
   top.char = UI.Dropdown(top, 190, function(key)
     state.char = key
@@ -82,8 +85,10 @@ local function build(p)
       local t = r.channel == "subasta" and UI.RowTrend(r) or nil
       local _, _, advice = UI.SellAdvice(t, r.channel)
       local hasSupply = t and (UI.SupplyLine(t) or UI.DepthLine(t))
-      if not (advice or hasSupply) then return end
+      local quest = r.channel == "subasta" and r.note and r.note:find("objeto de misión", 1, true)
+      if not (advice or hasSupply or quest) then return end
       GameTooltip:AddLine(" ")
+      if quest then GameTooltip:AddLine("Es de misión: guárdalo si lo necesitas.", 1, 0.82, 0, true) end
       if advice then GameTooltip:AddLine(advice, 1, 1, 1, true) end
       if hasSupply then UI.AddSupplyLines(GameTooltip, t) end
       GameTooltip:Show()
@@ -129,7 +134,7 @@ local function refresh(p)
   if type(bags) ~= "table" or not bags.rows then
     return empty({ icon = T.icon.bolsas, title = "Aún no he visto estas bolsas",
       text = "Entra con ese personaje un momento. Para el banco, abre el banco una vez.",
-      button = "Ver Hoy", onClick = function() UI.Show("hoy") end })
+      button = "Ver Farmear", onClick = function() UI.Show("hoy") end })
   end
 
   p.empty:Hide()

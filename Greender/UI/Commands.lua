@@ -7,8 +7,16 @@ local function section(id)
   return function() ns.Show(id) end
 end
 
+ns.Command("ganar", "todas las formas de ganar oro hoy", section("ganar"))
 ns.Command("hoy", "qué farmear hoy", section("hoy"))
 ns.Command("bolsas", "qué hacer con lo que llevas", section("bolsas"))
+ns.Command("vender", "poner en la subasta lo que llevas", section("vender"))
+ns.Command("materiales", "vender materiales de desencantamiento", function()
+  if UI.OpenSellMaterials then UI.OpenSellMaterials() else ns.Show("vender", { materials = true }) end
+end)
+ns.Command("desencantar", "comprar equipo verde para desencantar", function()
+  ns.Show("ganar", { view = "disenchant" })
+end)
 ns.Command("subasta", "escaneo y buscador de precios", section("subasta"))
 ns.Command("guia", "primeros pasos", section("guia"))
 ns.Command("ayuda", "primeros pasos y atajos", function()
