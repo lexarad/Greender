@@ -2469,6 +2469,7 @@ end
 -- sesiones (barato de rehacer) y sin él solo con un escaneo nuevo.
 E.Core = {
   state = state, economy = economy, value = value, disenchant = disenchant, cleanLadder = cleanLadder,
+  materialValue = materialValue, marketMin = marketMin, data = data,
   median = median, firstQuartile = firstQuartile, closedSessions = closedSessions, sessionHours = sessionHours,
   ownPace = ownPace, absorb = absorb, mainLevel = mainLevel, charRecord = charRecord, db = db, now = now,
   keep = function(own)

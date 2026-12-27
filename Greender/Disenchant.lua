@@ -56,6 +56,7 @@ ns.On("LOOT_READY", "de", function()
   }
   while #list > MAX_DE do table.remove(list, 1) end
   ns.Log("de item=%d", itemID)
+  if ns.Buy and ns.Buy.OnDisenchantRecorded then ns.Buy.OnDisenchantRecorded() end
 end)
 
 ns.On("LOOT_CLOSED", "de", function() handled = false end)
@@ -75,20 +76,24 @@ local ASK_TRIES = 3
 local MAX_PAGES = 2
 local BUY_TIMEOUT = 8
 local ERROR_WAIT = 0.4
-local MIN_UNIT_PROFIT = 500
+local MIN_UNIT_PROFIT = 1500
+local LIVE_MARGIN = 0.30
 local SWITCH_SLACK = 500  -- no salta a otra búsqueda por menos de 5 p de diferencia
 local MAX_VISITS = 2
 local BATCH_TTL = 6 * 3600
+local MAIL_GRACE = 1.5
 
 local active = false
 local candidates, candScan = {}, nil
 local activeCand          -- { cand, id, auctions = { ... }, priced }
 local asking, buying
 local boughtIDs, deadIDs = {}, {}
+local liveMats = {}       -- [matID] = { net = cobreNeto, time = clock() }
 local pendingMail = 0     -- piezas compradas que esperan en el buzón (ocuparán un hueco al recogerlas)
 local bought, spent, expectedGain = 0, 0, 0
 local lastNotice
-local mailOpen, mailOpenedAt, mailLoaded, lastFree = false, 0, false, nil
+local mailOpen, mailOpenedAt, mailClosingUntil, mailLoaded = false, 0, 0, false
+local mailStartFree, mailStartPending = nil, 0
 
 local function clock() return GetTime() end
 local function changed() ns.Notify("buy") end
@@ -99,21 +104,25 @@ local function wakeSell()
   end
 end
 
-local function charBatchTable()
+local function charBatchTable(create)
   local db = GreenderDB
   if type(db) ~= "table" then return nil end
-  db.chars = type(db.chars) == "table" and db.chars or {}
   local key = ns.CharKey and ns.CharKey()
   if not key then return nil end
+  if not create then
+    return type(db.chars) == "table" and type(db.chars[key]) == "table" and db.chars[key] or nil
+  end
+  db.chars = type(db.chars) == "table" and db.chars or {}
   local c = type(db.chars[key]) == "table" and db.chars[key] or {}
   db.chars[key] = c
   return c
 end
 
 local function saveBatch()
-  local c = charBatchTable()
+  local has = pendingMail > 0 or bought > 0
+  local c = charBatchTable(has)
   if not c then return end
-  if pendingMail > 0 or bought > 0 then
+  if has then
     c.deBuy = { pending = pendingMail, bought = bought, spent = spent, profit = expectedGain, time = time() }
   else
     c.deBuy = nil
@@ -229,12 +238,13 @@ local function buildCandidates(force)
     end
     if okGear and tonumber(r.quality) == 2 and rid and (tonumber(r.sale) or 0) > 0 then
       local sale = tonumber(r.sale)
-      local maxBuy = tonumber(r.maxBuy) or tonumber(r.buyTo) or math.floor(sale / 1.15)
+      local maxBuy = tonumber(r.maxBuy) or math.min(math.floor(sale / (1 + LIVE_MARGIN)), math.floor(sale - MIN_UNIT_PROFIT))
       local minPrice = tonumber(r.minPrice) or tonumber(r.buyTo) or maxBuy
-      if maxBuy > 0 and sale - minPrice >= MIN_UNIT_PROFIT then
+      if maxBuy > 0 and minPrice <= maxBuy and sale - minPrice >= MIN_UNIT_PROFIT then
         candidates[#candidates + 1] = {
           id = tonumber(r.id), name = r.name or ("Objeto " .. r.id), quality = 2,
           sale = sale, maxBuy = maxBuy, minPrice = minPrice,
+          outcomes = type(r.outcomes) == "table" and r.outcomes or nil,
           bestProfit = sale - minPrice, visits = 0, exhausted = false,
         }
       end
@@ -252,12 +262,20 @@ function B.Candidates()
   return buildCandidates(false)
 end
 
+local missingLiveMat
+
 -- Siguiente subasta verificada lista para comprar del candidato activo.
 function B.Head()
   if not activeCand then return nil end
   local gold = ns.SafeNum(GetMoney()) or 0
+  local cand = activeCand.cand
+  local sale = cand and cand.sale or 0
+  local maxBuy = cand and cand.maxBuy or 0
   for _, a in ipairs(activeCand.auctions) do
-    if not boughtIDs[a.auctionID] and not deadIDs[a.auctionID] and a.price <= gold then
+    if not boughtIDs[a.auctionID] and not deadIDs[a.auctionID]
+        and a.price <= gold and a.price <= maxBuy and (sale - a.price) >= MIN_UNIT_PROFIT then
+      a.expected = sale
+      a.profit = sale - a.price
       return a
     end
   end
@@ -265,7 +283,9 @@ function B.Head()
 end
 
 function B.Stale()
-  return activeCand ~= nil and clock() - (activeCand.priced or 0) > B.FRESH
+  if not activeCand then return false end
+  if clock() - (activeCand.priced or 0) > B.FRESH then return true end
+  return missingLiveMat and missingLiveMat(activeCand.cand) ~= nil or false
 end
 
 local function bestWaitingCandidate(exclude)
@@ -294,8 +314,16 @@ end
 
 local function cheapestOpenInActive()
   if not activeCand then return nil end
+  local cand = activeCand.cand
+  local sale = cand and cand.sale or 0
+  local maxBuy = cand and cand.maxBuy or 0
   for _, a in ipairs(activeCand.auctions) do
-    if not boughtIDs[a.auctionID] and not deadIDs[a.auctionID] then return a end
+    if not boughtIDs[a.auctionID] and not deadIDs[a.auctionID]
+        and a.price <= maxBuy and (sale - a.price) >= MIN_UNIT_PROFIT then
+      a.expected = sale
+      a.profit = sale - a.price
+      return a
+    end
   end
   return nil
 end
@@ -329,7 +357,112 @@ local function sortByBuyout()
   return { { sortOrder = order, reverseSort = false } }
 end
 
+local function ahFee()
+  local core = ns.Engine and ns.Engine.Core
+  local eco = type(core) == "table" and core.economy and core.economy() or nil
+  return eco and eco.fee or 0.05, eco and eco.baitFactor or 0.6
+end
+
+local function canCheckCommodities()
+  return C_AuctionHouse and type(C_AuctionHouse.SendSearchQuery) == "function"
+    and type(C_AuctionHouse.GetNumCommoditySearchResults) == "function"
+    and type(C_AuctionHouse.GetCommoditySearchResultInfo) == "function"
+end
+
+-- Recalcula el valor esperado y el tope de compra del candidato con los precios en vivo actuales de sus materiales.
+local function applyLiveMats(c)
+  if type(c.outcomes) ~= "table" or #c.outcomes == 0 then return true end
+  local sale = 0
+  for _, o in ipairs(c.outcomes) do
+    local cap = tonumber(o.net) or 0
+    local live = liveMats[o.id]
+    local unit = live and math.min(cap, live.net) or cap
+    if unit <= 0 then
+      c.exhausted = true
+      return false
+    end
+    sale = sale + (tonumber(o.qty) or 0) * unit
+  end
+  sale = math.floor(sale)
+  local maxBuy = math.min(math.floor(sale / (1 + LIVE_MARGIN)), math.floor(sale - MIN_UNIT_PROFIT))
+  c.sale = sale
+  c.maxBuy = maxBuy
+  c.bestProfit = sale - c.minPrice
+  if maxBuy <= 0 or c.minPrice > maxBuy or c.bestProfit < MIN_UNIT_PROFIT then
+    c.exhausted = true
+    return false
+  end
+  return true
+end
+
+missingLiveMat = function(c)
+  if not canCheckCommodities() or type(c.outcomes) ~= "table" then return nil end
+  local now = clock()
+  for _, o in ipairs(c.outcomes) do
+    local mid = tonumber(o.id)
+    local rec = mid and liveMats[mid]
+    if mid and (not rec or now - rec.time > B.FRESH) then return mid end
+  end
+  return nil
+end
+
 local pump, send
+
+local function syncCandidatesForMat(matID)
+  for _, c in ipairs(candidates) do
+    if type(c.outcomes) == "table" then
+      for _, o in ipairs(c.outcomes) do
+        if o.id == matID then
+          applyLiveMats(c)
+          break
+        end
+      end
+    end
+  end
+  if activeCand then
+    if not applyLiveMats(activeCand.cand) then
+      activeCand = nil
+    else
+      local cand = activeCand.cand
+      local keep = {}
+      for _, auc in ipairs(activeCand.auctions) do
+        if auc.price <= cand.maxBuy and (cand.sale - auc.price) >= MIN_UNIT_PROFIT then
+          auc.expected = cand.sale
+          auc.profit = cand.sale - auc.price
+          keep[#keep + 1] = auc
+        end
+      end
+      if #keep > 0 then
+        activeCand.auctions = keep
+        cand.minPrice = keep[1].price
+        cand.bestProfit = keep[1].profit
+      else
+        cand.exhausted = true
+        activeCand = nil
+      end
+    end
+  end
+end
+
+local function answerMat(matID, netPrice)
+  local a = asking
+  asking = nil
+  if matID then
+    liveMats[matID] = { net = math.max(0, math.floor(netPrice or 0)), time = clock() }
+    syncCandidatesForMat(matID)
+  else
+    -- Si la subasta no devuelve el precio en vivo del material tras reintentar, no compramos a ciegas ninguna pieza que dependa de él.
+    local failedMat = a and tonumber(a.id)
+    if failedMat then
+      liveMats[failedMat] = { net = 0, time = clock() }
+      syncCandidatesForMat(failedMat)
+    end
+    if a and a.cand then a.cand.exhausted = true end
+  end
+  pump()
+  wakeSell()
+  changed()
+end
 
 local function answer(cand, list, overLimit)
   asking = nil
@@ -348,11 +481,16 @@ local function answer(cand, list, overLimit)
   changed()
 end
 
+local function failAsk(a)
+  if a and a.kind == "mat" then return answerMat(nil, 0) end
+  return answer(a and a.cand, nil)
+end
+
 local function queueSearch(a)
   a.turn = (a.turn or 0) + 1
   local turn = a.turn
   ns.After(ASK_TIMEOUT * 3, "buy-stuck", function()
-    if asking == a and a.turn == turn and a.done ~= turn then answer(a.cand, nil) end
+    if asking == a and a.turn == turn and a.done ~= turn then failAsk(a) end
   end)
   ns.WhenThrottleReady("buy-ask", function()
     if asking ~= a or a.turn ~= turn then return end
@@ -363,7 +501,7 @@ end
 
 local function retrySearch(a)
   a.tries = a.tries + 1
-  if not active or not ns.ahOpen or a.tries >= ASK_TRIES then return answer(a.cand, nil) end
+  if not active or not ns.ahOpen or a.tries >= ASK_TRIES then return failAsk(a) end
   queueSearch(a)
 end
 
@@ -376,7 +514,10 @@ send = function(a)
   ns.After(ASK_TIMEOUT, "buy-timeout-ask", function()
     if asking == a and clock() - a.sent >= ASK_TIMEOUT - 0.1 then retrySearch(a) end
   end)
-  if C_AuctionHouse.SendSellSearchQuery then
+  if a.kind == "mat" then
+    local mkey = C_AuctionHouse.MakeItemKey and C_AuctionHouse.MakeItemKey(id) or key
+    C_AuctionHouse.SendSearchQuery(mkey, {}, false)
+  elseif C_AuctionHouse.SendSellSearchQuery then
     C_AuctionHouse.SendSellSearchQuery(key, sortByBuyout(), true)
   else
     C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(id), sortByBuyout(), true)
@@ -390,11 +531,22 @@ pump = function()
   if B.RemainingSlots() <= 0 then return end
   buildCandidates(false)
   if not shouldSwitch() then return end
-  local nextCand = bestWaitingCandidate(nil)
-  if not nextCand then return end
-  nextCand.visits = (nextCand.visits or 0) + 1
-  asking = { cand = nextCand, id = nextCand.id, tries = 0, pages = 0 }
-  queueSearch(asking)
+  while true do
+    local nextCand = bestWaitingCandidate(nil)
+    if not nextCand then return end
+    local matID = missingLiveMat(nextCand)
+    if matID then
+      asking = { kind = "mat", cand = nextCand, id = matID, tries = 0, pages = 0 }
+      queueSearch(asking)
+      return
+    end
+    if applyLiveMats(nextCand) then
+      nextCand.visits = (nextCand.visits or 0) + 1
+      asking = { kind = "item", cand = nextCand, id = nextCand.id, tries = 0, pages = 0 }
+      queueSearch(asking)
+      return
+    end
+  end
 end
 B.Pump = function() pump() end
 
@@ -430,9 +582,54 @@ local function readMatchingAuctions(itemKey, cand)
   return list, sawOver
 end
 
+local function readCommodityFloorNet(matID)
+  local rows, totalUnits = {}, 0
+  for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(matID) or 0 do
+    local r = C_AuctionHouse.GetCommoditySearchResultInfo(matID, i)
+    if r then
+      local unit = ns.SafeNum(r.unitPrice)
+      local qty = math.max(0, (ns.SafeNum(r.quantity) or 0) - (ns.SafeNum(r.numOwnerItems) or 0))
+      if r.containsOwnerItem or r.containsAccountItem then
+        if (ns.SafeNum(r.numOwnerItems) or 0) == 0 then qty = 0 end
+      end
+      if unit and unit > 0 and qty > 0 then
+        rows[#rows + 1] = { unit, qty }
+        totalUnits = totalUnits + qty
+      end
+    end
+  end
+  if #rows == 0 or totalUnits <= 0 then return 0 end
+  table.sort(rows, function(a, b) return a[1] < b[1] end)
+  local half, cum, med = totalUnits / 2, 0, rows[#rows][1]
+  for _, t in ipairs(rows) do
+    cum = cum + t[2]
+    if cum >= half then med = t[1]; break end
+  end
+  local cut, baitFactor = ahFee()
+  local floorPrice
+  for _, t in ipairs(rows) do
+    if not (t[1] < med * baitFactor and t[2] <= 3) then
+      floorPrice = t[1]
+      break
+    end
+  end
+  floorPrice = floorPrice or rows[1][1]
+  return math.max(0, math.floor(floorPrice * (1 - cut)))
+end
+
+local function onCommodity(matID)
+  matID = ns.SafeNum(matID)
+  if not matID or not asking or asking.kind ~= "mat" or not asking.sent or asking.id ~= matID then return end
+  local full = not C_AuctionHouse.HasFullCommoditySearchResults or C_AuctionHouse.HasFullCommoditySearchResults(matID)
+  local count = C_AuctionHouse.GetNumCommoditySearchResults(matID) or 0
+  local mkey = C_AuctionHouse.MakeItemKey and C_AuctionHouse.MakeItemKey(matID) or { itemID = matID }
+  if not loaded(mkey, count, full) then return retrySearch(asking) end
+  return answerMat(matID, readCommodityFloorNet(matID))
+end
+
 local function onItem(itemKey)
   if type(itemKey) ~= "table" or not itemKey.itemID then return end
-  if asking and asking.sent and itemKey.itemID == asking.id then
+  if asking and asking.kind ~= "mat" and asking.sent and itemKey.itemID == asking.id then
     local full = not C_AuctionHouse.HasFullItemSearchResults or C_AuctionHouse.HasFullItemSearchResults(itemKey)
     local count = C_AuctionHouse.GetNumItemSearchResults(itemKey) or 0
     if not loaded(itemKey, count, full) then return retrySearch(asking) end
@@ -473,8 +670,20 @@ end
 
 ns.On("ITEM_SEARCH_RESULTS_UPDATED", "buy", onItem)
 ns.On("ITEM_SEARCH_RESULTS_ADDED", "buy", onItem)
+ns.On("COMMODITY_SEARCH_RESULTS_UPDATED", "buy", onCommodity)
+
+function B.OnDisenchantRecorded()
+  candScan = nil
+  engine("Invalidate")
+  if active and not asking and not buying then
+    buildCandidates(true)
+    pump()
+  end
+  changed()
+end
 
 function B.RefreshLive()
+  wipe(liveMats)
   if activeCand then
     activeCand.cand.visits = math.max(0, (activeCand.cand.visits or 1) - 1)
     activeCand = nil
@@ -486,6 +695,7 @@ end
 function B.ResetBatch()
   pendingMail, bought, spent, expectedGain = 0, 0, 0, 0
   lastNotice = nil
+  wipe(liveMats)
   saveBatch()
   buildCandidates(true)
   pump()
@@ -500,7 +710,7 @@ function B.SetActive(on)
     buildCandidates(false)
     pump()
   else
-    if asking and asking.cand then
+    if asking and asking.kind ~= "mat" and asking.cand then
       asking.cand.visits = math.max(0, (asking.cand.visits or 1) - 1)
     end
     asking = nil
@@ -634,13 +844,21 @@ local function hasInboxAPI()
       and type(GetInboxHeaderInfo) == "function"
 end
 
--- Al recoger las compras en el buzón van ocupando los huecos libres: descontamos con una sola fuente de verdad.
+local function setPendingMail(n)
+  pendingMail = math.max(0, math.floor(n or 0))
+  if pendingMail == 0 then
+    bought, spent, expectedGain = 0, 0, 0
+  end
+  saveBatch()
+end
+
+-- Al recoger las compras en el buzón van ocupando los huecos libres: combinamos el delta del buzón y el de las bolsas
+-- desde la foto al abrir el correo (idempotente: nunca descuenta doble y llega siempre a 0 al vaciar las compras).
 local function syncInboxBuyerItems()
   if not hasInboxAPI() then return end
   local rawN, rawTotal = GetInboxNumItems()
   local n = ns.SafeNum(rawN) or 0
   local total = math.max(n, ns.SafeNum(rawTotal) or n)
-  -- Ignora el primer evento con la caché del buzón aún vacía justo al abrirlo.
   if not mailLoaded and total == 0 and pendingMail > 0 and clock() - (mailOpenedAt or 0) < 1.5 then
     return
   end
@@ -655,10 +873,14 @@ local function syncInboxBuyerItems()
     end
   end
   local upperBuyer = buyerItems + math.max(0, total - n)
-  if upperBuyer < pendingMail then
-    pendingMail = upperBuyer
-    if pendingMail == 0 and not ns.ahOpen then bought, spent, expectedGain = 0, 0, 0 end
-    saveBatch()
+  local target = math.min(pendingMail, upperBuyer)
+  if mailStartFree ~= nil then
+    local bagTaken = math.max(0, mailStartFree - B.FreeSlots())
+    local bagCap = math.max(0, mailStartPending - bagTaken)
+    if bagCap < target then target = bagCap end
+  end
+  if target < pendingMail then
+    setPendingMail(target)
     changed()
   end
 end
@@ -666,8 +888,10 @@ end
 ns.On("MAIL_SHOW", "buy", function()
   mailOpen = true
   mailOpenedAt = clock()
+  mailClosingUntil = 0
   mailLoaded = false
-  lastFree = B.FreeSlots()
+  mailStartFree = B.FreeSlots()
+  mailStartPending = pendingMail
 end)
 
 ns.On("MAIL_INBOX_UPDATE", "buy", function()
@@ -677,27 +901,24 @@ end)
 ns.On("MAIL_CLOSED", "buy", function()
   mailOpen = false
   mailLoaded = false
-  lastFree = nil
-  if pendingMail == 0 then
-    bought, spent, expectedGain = 0, 0, 0
-    saveBatch()
-  end
+  mailClosingUntil = clock() + MAIL_GRACE
+  if pendingMail == 0 then setPendingMail(0) end
   changed()
 end)
 
 ns.On("BAG_UPDATE_DELAYED", "buy", function()
   local nowFree = B.FreeSlots()
-  if mailOpen and lastFree and not hasInboxAPI() then
-    if nowFree < lastFree then
-      pendingMail = math.max(0, pendingMail - (lastFree - nowFree))
-      saveBatch()
+  if (mailOpen or clock() <= mailClosingUntil) and mailStartFree ~= nil then
+    local bagTaken = math.max(0, mailStartFree - nowFree)
+    local bagCap = math.max(0, mailStartPending - bagTaken)
+    if bagCap < pendingMail then
+      setPendingMail(bagCap)
     end
-    lastFree = nowFree
+  elseif not mailOpen and clock() > mailClosingUntil then
+    mailStartFree = nil
   end
-  if pendingMail == 0 and nowFree > 0 and bought > 0 and not ns.ahOpen then
-    -- Ya recogió y desencantó: lote limpio para la siguiente tanda.
-    bought, spent, expectedGain = 0, 0, 0
-    saveBatch()
+  if pendingMail == 0 and (bought > 0 or spent > 0) then
+    setPendingMail(0)
   end
   if active then
     pump()
@@ -710,6 +931,7 @@ ns.On("PLAYER_ENTERING_WORLD", "buy", loadBatch)
 
 ns.Listen("ah", "buy", function(open)
   asking = nil
+  wipe(liveMats)
   if open then
     wipe(deadIDs)
     if active then
@@ -729,12 +951,14 @@ end)
 
 ns.Listen("scan-start", "buy", function()
   asking, activeCand = nil, nil
+  wipe(liveMats)
   changed()
 end)
 ns.Listen("scan-finished", "buy", function()
   candScan = nil
   wipe(boughtIDs)
   wipe(deadIDs)
+  wipe(liveMats)
   if active then
     buildCandidates(true)
     pump()
